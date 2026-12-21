@@ -1,11 +1,10 @@
 import { Icon } from "@getpaseo/plugin/client/react-native";
-import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { balanceAmount, individualBalance } from "../shared/balances";
+import { balanceAmount } from "../shared/balances";
 import { accountRoute, codexPlan, profileName, metered } from "../shared/priority";
 import { providerOf } from "../shared/routes";
 import type { CodexUsage } from "../shared/contracts";
-import { Meter, Details } from "./account-card";
+import { Meter } from "./account-card";
 import type { Strings } from "./i18n";
 import type { Styles } from "./styles";
 import { providerName } from "./setup";
@@ -24,32 +23,19 @@ export function CodexCard({
   stale,
   login,
 }: Props & { now: number; profile?: string; usage?: CodexUsage | null; stale: boolean; login(): void }) {
-  const [details, setDetails] = useState(false);
-  const balance = usage?.balances.some((b) => individualBalance(b) && b.remaining !== null);
-  const windows = usage?.windows.filter(
-    (w) => details || w.percent >= 100 || (w.summary && (!balance || w.id !== "individual_limit")),
-  );
   return (
     <View style={s.card}>
       <View style={s.row}>
         <Text style={[s.email, s.fill]}>
           Codex{profile ? " · " + profile : ""}
-          {usage?.plan && (!profile || details) ? " · " + usage.plan : ""}
+          {usage?.plan ? " · " + usage.plan : ""}
         </Text>
-        {usage ? <Details s={s} text={text} open={details} toggle={() => setDetails(!details)} /> : null}
       </View>
       {usage ? (
         <>
           <View style={s.meters}>
-            {windows?.map((w, i) => (
-              <Meter
-                key={w.id + i}
-                label={w.label}
-                reading={details || w.percent >= 100 ? w : { ...w, resetsAt: null }}
-                now={now}
-                s={s}
-                text={text}
-              />
+            {usage.windows.map((w, i) => (
+              <Meter key={w.id + i} label={w.label} reading={w} now={now} s={s} text={text} />
             ))}
           </View>
           {usage.balances.map((b, i) => {
@@ -68,24 +54,20 @@ export function CodexCard({
                     <Text style={s.meterValue}>{text.t("left", { amount: format(b.remaining) })}</Text>
                   ) : null}
                 </View>
-                {more && (details || b.remaining === null) ? <Text style={s.muted}>{more}</Text> : null}
+                {more ? <Text style={s.muted}>{more}</Text> : null}
               </View>
             );
           })}
-          {details || stale || now - Date.parse(usage.fetchedAt) > 300000 ? (
-            <Text style={stale ? s.warning : s.small}>
-              {text.t("readingAge", { time: text.relative(usage.fetchedAt, now) })}
-            </Text>
-          ) : null}
+          <Text style={stale ? s.warning : s.small}>
+            {text.t("readingAge", { time: text.relative(usage.fetchedAt, now) })}
+          </Text>
         </>
       ) : (
         <Text style={s.muted}>{text.t("codexMissing")}</Text>
       )}
-      {details || !usage ? (
-        <Pressable accessibilityRole="button" onPress={login} style={s.secondary}>
-          <Text style={s.secondaryText}>{text.t("signInAgain")}</Text>
-        </Pressable>
-      ) : null}
+      <Pressable accessibilityRole="button" onPress={login} style={s.secondary}>
+        <Text style={s.secondaryText}>{text.t("signInAgain")}</Text>
+      </Pressable>
     </View>
   );
 }

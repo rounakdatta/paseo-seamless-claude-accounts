@@ -83,8 +83,12 @@ export function useStyles(theme: PluginTheme, compact: boolean) {
       },
       fill: { flex: 1 },
       disabled: { opacity: 0.5 },
-      meters: { flexDirection: compact ? ("column" as const) : ("row" as const), gap: compact ? 12 : 16 },
-      meter: { flex: compact ? undefined : 1, gap: 5 },
+      meters: {
+        flexDirection: compact ? ("column" as const) : ("row" as const),
+        flexWrap: "wrap" as const,
+        gap: compact ? 12 : 16,
+      },
+      meter: { flexGrow: 1, flexBasis: compact ? undefined : 184, gap: 5 },
       meterHead: { flexDirection: "row" as const, justifyContent: "space-between" as const, gap: 8 },
       meterLabel: { flexShrink: 1, color: c.foregroundMuted, fontSize: 13, fontWeight: "500" as const },
       meterValue: {

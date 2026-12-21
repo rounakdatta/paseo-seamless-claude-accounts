@@ -9,7 +9,7 @@ All notable changes to this project are documented here. The format follows
 - Add named Codex logins and multiple keys per provider from Accounts. Keep existing host profiles.
 - Reorder subscriptions and keys in one list. Respect explicit paid priority with a visible billing warning.
 - Continue after consecutive limits and recover waiting turns after a plugin reload.
-- Keep the balance visible and put additional spending and reset figures under Details.
+- Always show usage details, including countdowns and local reset times on Claude and Codex cards.
 
 - Add monthly extra usage amounts to Claude cards and a native Codex usage card.
 - Choose a provider and billing source per chat. Support private API profiles for both CLIs.

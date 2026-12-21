@@ -193,7 +193,7 @@ a replaced key. The optional terminal helper still manages the original unnamed 
 
 For subscriptions, use **Add account** and choose a provider. Claude gives you a
 link and a code to paste back. For Codex, copy the device code and open the sign-in
-page. The form closes after approval. **Details** on a Codex card lets you reconnect
+page. The form closes after approval. **Sign in again** on a Codex card lets you reconnect
 that specific login or remove an added account. Host sign-in stays separate.
 
 ## Usage and credits
@@ -204,8 +204,8 @@ the API. A missing cap stays unknown. Extra usage and model allowances are indep
 of the five-hour and weekly thresholds. The reading time tells you how old the numbers are.
 
 The host Codex card uses Paseo's native report. Added accounts read the same usage fields
-with their own login. Cards show the remaining balance. Select **Details** for resets,
-spend caps and amounts used. Display rounding leaves the underlying numbers unchanged. API key charges belong to the provider's billing dashboard.
+with their own login. Both providers show reset countdowns and local reset times below each
+meter when available. Balances, spending limits and amounts used are always visible. Display rounding leaves the underlying numbers unchanged. API key charges belong to the provider's billing dashboard.
 
 ## Priority and projects
 

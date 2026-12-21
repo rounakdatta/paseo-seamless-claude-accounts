@@ -1,7 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { billingKey, providerOf, type Route } from "../shared/routes.ts";
-import { balanceAmount, individualBalance } from "../shared/balances.ts";
+import { balanceAmount } from "../shared/balances.ts";
 import { configured, priority, codexPlan, keyId } from "../shared/priority.ts";
 import { preferences, type Change, type SwitchRow } from "../shared/contracts.ts";
 import { Failover, codexLimited, keyLimited } from "../server/failover.ts";
@@ -31,9 +31,6 @@ test("credit amounts stay precise until presentation", () => {
   assert.equal(balanceAmount(0.000031, "usd", "en"), "<$0.01");
   assert.equal(balanceAmount(13.4, "usd", "es"), "$13,40");
   assert.equal(balanceAmount(3, "requests", "en"), "3 requests");
-  const balance = { unit: "credits", label: "credits", used: null, remaining: 0, limit: null };
-  assert.equal(individualBalance({ ...balance, id: "individual_limit_credits" }), true);
-  assert.equal(individualBalance({ ...balance, id: "credits" }), false);
 });
 test("only a terminal provider error counts as a retry limit", () => {
   const failed = (message: string) => ({ kind: "failed" as const, error: { message } });

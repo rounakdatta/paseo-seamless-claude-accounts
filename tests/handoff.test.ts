@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { earlierChat } from "../server/history.ts";
 import { Failover, codexLimited } from "../server/failover.ts";
+import { codexCapacity } from "../server/routing.ts";
 import { preferences, type Change } from "../shared/contracts.ts";
 import { billingKey } from "../shared/routes.ts";
 import { addProfile, fixture, service, setLive } from "./helpers.ts";
@@ -74,6 +75,17 @@ test("Codex only falls back on a provider limit, never on ordinary text, network
   );
 });
 
+test("a used-up spend cap does not fill a Codex plan that still has room", () => {
+  const window = (id: string, percent: number) => ({ id, label: id, percent, resetsAt: null, summary: true });
+  const capacity = (...windows: ReturnType<typeof window>[]) =>
+    codexCapacity({ fetchedAt: new Date().toISOString(), plan: "team", balances: [], windows });
+  const cap = window("individual_limit", 100);
+  assert.equal(capacity(window("five_hour", 0), window("weekly", 0), cap), "available");
+  assert.equal(capacity(window("five_hour", 100), window("weekly", 0), cap), "full");
+  assert.equal(capacity(cap), "full");
+  assert.equal(capacity(window("individual_limit", 40)), "unknown");
+});
+
 for (const from of ["claude", "codex"] as const) {
   test("a " + from + " limit crosses subscriptions only when explicitly enabled and only once", async (t) => {
     const f = await fixture();
@@ -108,6 +120,9 @@ for (const from of ["claude", "codex"] as const) {
     const paseo: any = {
       agents: {
         ref: () => ({
+          refresh: async () => ({ agent: { ...agent, status: "idle", pendingPermissions: [] } }),
+          queue: { list: async () => ({ held: false, items: [] }) },
+          backgroundWork: { list: async () => [] },
           timeline: {
             append: async () => {},
             refetch: async () => ({
@@ -145,13 +160,17 @@ for (const from of ["claude", "codex"] as const) {
     await run();
     assert.deepEqual(changes, [{ agentId: "a", from, to: from === "codex" ? "claude" : "codex", prompt: "continue" }]);
     if (from === "claude") {
+      const later: Change[] = changes;
       report.windows[0].id = "individual_limit";
       await run({ id: "spendOnly" });
       report.windows[0].id = "weekly";
       report.fetchedAt = new Date(Date.now() - 360000).toISOString();
       await run({ id: "stale" });
       report.fetchedAt = new Date().toISOString();
-      assert.equal(changes.length, 1);
+      assert.deepEqual(
+        later.splice(1).map((c) => c.agentId),
+        ["spendOnly", "stale"],
+      );
     }
     report.windows[0].percent = 100;
     if (from === "codex")

@@ -10,6 +10,15 @@ All notable changes to this project are documented here. The format follows
 - Reorder subscriptions and keys in one list. Respect explicit paid priority with a visible billing warning.
 - Continue after consecutive limits and recover waiting turns after a plugin reload.
 - Always show usage details, including countdowns and local reset times on Claude and Codex cards.
+- Read Codex usage and move chats on Paseo 0.22, which replaced the local credential file with a private socket.
+- Keep using a Codex plan that has room when only its monthly spend cap is used up.
+- Keep a new chat on the provider picked for it while that provider may have room. The account order used to override it.
+- Keep Bypass or Full Access when a chat moves between Claude and Codex, instead of going back to asking.
+- Move a stopped chat that has a background job once the job is done, or after ten minutes. The next provider is told which jobs the move stopped. Paseo's own watches no longer hold a chat back.
+- Never lose a stopped chat to a slow or failed call. It is saved first, chats move one after the other, and each is checked every minute until it goes on.
+- Recognize more limit notices, and limits that Paseo reports by their code.
+- Try a plan whose usage cannot be read after the others, instead of leaving it out.
+- Ask to sign in to Codex again only when OpenAI refuses the login, not whenever usage is missing.
 
 - Add monthly extra usage amounts to Claude cards and a native Codex usage card.
 - Choose a provider and billing source per chat. Support private API profiles for both CLIs.

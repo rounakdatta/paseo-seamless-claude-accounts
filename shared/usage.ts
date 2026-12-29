@@ -17,6 +17,12 @@ export function peak(usage: Reading | null): number | null {
   return values.length === 0 ? null : Math.max(...values);
 }
 
+// A used-up spend cap only stops credits bought on top of a Codex plan. The plan's own windows
+// still say whether it has room.
+export function planWindows<W extends { id: string; summary: boolean }>(windows: W[]) {
+  return windows.filter((w) => w.summary && w.id !== "individual_limit");
+}
+
 // An idle account's last reading can predate a reset; a window that has reset is empty again.
 export function settle<T extends Reading | null>(usage: T, now: number): T {
   if (usage === null) return usage;

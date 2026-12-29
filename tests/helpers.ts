@@ -86,6 +86,12 @@ export async function setLive(
   await writeFile(join(home, ".claude.json"), JSON.stringify({ ...settings, oauthAccount: accountBlock(spec.email) }));
 }
 
+export async function codexLogin(home: string): Promise<void> {
+  await mkdir(join(home, ".codex"), { recursive: true });
+  const tokens = { id_token: "id", access_token: "access", refresh_token: "refresh", account_id: "account" };
+  await writeFile(join(home, ".codex", "auth.json"), JSON.stringify({ auth_mode: "chatgpt", tokens }), { mode: 0o600 });
+}
+
 export async function readJson(path: string): Promise<Record<string, any>> {
   return JSON.parse(await readFile(path, "utf8")) as Record<string, any>;
 }

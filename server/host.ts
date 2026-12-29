@@ -16,7 +16,7 @@ export interface HostClient {
   getLastServerInfoMessage(): { serverId: string } | null;
   switchAgentProvider(
     id: string,
-    input: ModelChoice & { provider: Provider; text: string; messageId: string },
+    input: Choice & { provider: Provider; text: string; messageId: string },
   ): Promise<{ deliveryStatus?: "queued"; agent?: { provider: string } }>;
   withdrawAgentQueueItem(id: string, messageId: string): Promise<{ withdrawn: boolean }>;
   listUsageReports(options?: { reportIds: string[]; forceRefresh: boolean }): Promise<{ reports: UsageReportEntry[] }>;
@@ -31,9 +31,21 @@ export function localTarget(listen: string) {
   return (listen.startsWith("[") ? "[::1]:" : "127.0.0.1:") + port;
 }
 
+// Paseo 0.22 takes local owners on a private socket, named in paseo.pid. It ignores the
+// credential file that 0.21 reads over TCP.
+export function localConnection(pid: { listen: string; ownerEndpoint?: string }, credential: () => Promise<string>) {
+  return pid.ownerEndpoint
+    ? { address: pid.ownerEndpoint, auth: {} }
+    : { address: localTarget(pid.listen), auth: { localCredential: credential } };
+}
+
 export async function withHost<T>(run: (client: HostClient) => Promise<T>): Promise<T> {
   const root = process.env.PASEO_HOME || join(homedir(), ".paseo");
-  const pid = JSON.parse(await readFile(join(root, "paseo.pid"), "utf8")) as { listen: string; serverId: string };
+  const pid = JSON.parse(await readFile(join(root, "paseo.pid"), "utf8")) as {
+    listen: string;
+    serverId: string;
+    ownerEndpoint?: string;
+  };
   if (!pid.serverId) throw new Error("Missing Paseo server ID.");
   const sdk = createRequire(process.argv[1])("@getpaseo/client/node/lean") as {
     createLeanHostClient(
@@ -42,15 +54,18 @@ export async function withHost<T>(run: (client: HostClient) => Promise<T>): Prom
         clientId: string;
         clientType: "cli";
         reconnect: { enabled: false };
-        localCredential: () => Promise<string>;
+        localCredential?: () => Promise<string>;
       },
     ): HostClient;
   };
-  const client = sdk.createLeanHostClient(localTarget(pid.listen), {
+  const { address, auth } = localConnection(pid, async () =>
+    (await readFile(join(root, "local-credential"), "utf8")).trim(),
+  );
+  const client = sdk.createLeanHostClient(address, {
     clientId: "seamless-" + randomUUID(),
     clientType: "cli",
     reconnect: { enabled: false },
-    localCredential: async () => (await readFile(join(root, "local-credential"), "utf8")).trim(),
+    ...auth,
   });
   try {
     await client.connect();
@@ -77,7 +92,9 @@ export interface ModelChoice {
   thinkingOptionId?: string;
 }
 
-export async function moveChat(agentId: string, provider: Provider, text: string, choice: ModelChoice) {
+type Choice = ModelChoice & { modeId?: string };
+
+export async function moveChat(agentId: string, provider: Provider, text: string, choice: Choice) {
   return withHost(async (client) => {
     const messageId = randomUUID();
     const result = await client.switchAgentProvider(agentId, { provider, text, messageId, ...choice });
@@ -94,9 +111,11 @@ export async function moveChat(agentId: string, provider: Provider, text: string
 
 export function codexReading(reports: UsageReportEntry[]): CodexUsage | null {
   const matches = reports.filter((r) => r.sourceId === "codex");
-  if (matches.length !== 1) return null; // never present another store's account as the CLI login
+  if (matches.length !== 1) throw new Error("No single Codex report."); // never present another store's account as the CLI login
   const { report, fetchedAt, successfulAt } = matches[0];
-  if (report.status !== "available") return null;
+  // Null means that the login does not work. A read that failed passes by itself.
+  if (report.status === "unavailable") return null;
+  if (report.status !== "available") throw new Error("Codex usage could not be read.");
   return {
     fetchedAt: successfulAt ?? fetchedAt,
     plan: report.planLabel ?? null,
@@ -123,4 +142,16 @@ export async function readCodex(force: boolean) {
     if (force && ids.length) ({ reports } = await client.listUsageReports({ reportIds: ids, forceRefresh: true }));
     return codexReading(reports);
   });
+}
+
+// Chats tend to stop together, and a report can take half a minute. Whoever asks while one is on
+// its way gets that one.
+export function shared(read: typeof readCodex): typeof readCodex {
+  let reading: ReturnType<typeof readCodex> | undefined;
+  return (force) => {
+    reading ??= read(force).finally(() => {
+      reading = undefined;
+    });
+    return reading;
+  };
 }

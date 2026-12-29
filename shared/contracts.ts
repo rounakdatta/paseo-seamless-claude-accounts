@@ -291,6 +291,7 @@ export const switchRow = {
     reason: switchReason,
     nextReset: z.string().nullable(),
     waiting: z.boolean().optional(),
+    jobs: z.boolean().optional(),
   }),
 } as const;
 export type SwitchRow = z.infer<typeof switchRow.schema>;

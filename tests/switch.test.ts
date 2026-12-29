@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { profileKey, namedId } from "../shared/priority.ts";
 import { ChatSwitcher, handoffPrompt } from "../server/switch.ts";
 import { billingKey, historyKey, routeOf, providerOf, routes, type Route } from "../shared/routes.ts";
-import { localTarget, codexReading, type HostClient } from "../server/host.ts";
+import { localConnection, localTarget, codexReading, shared, type HostClient } from "../server/host.ts";
 import type { createLeanHostClient } from "@getpaseo/client/node/lean";
 
 // Compile-time check only. The host provides this client at runtime.
@@ -26,8 +26,10 @@ function chat(start: Route = "claude") {
   };
   const queue = { held: false, items: [] as string[] };
   const calls: string[] = [];
+  const jobs: { id: string }[] = [];
   const ref = {
     queue: { list: async () => queue },
+    backgroundWork: { list: async () => jobs },
     refresh: async () => ({ agent: structuredClone(agent) }),
     setMetadata: async (patch: Record<string, unknown>) => {
       for (const [key, value] of Object.entries(patch)) {
@@ -58,7 +60,7 @@ function chat(start: Route = "claude") {
     },
   );
   const move = (to: Route) => change.change({ agentId: agent.id, from: start, to }, paseo);
-  return { agent, queue, calls, ref, paseo, move, change };
+  return { agent, queue, jobs, calls, ref, paseo, move, change };
 }
 
 describe("per-chat billing", () => {
@@ -126,6 +128,28 @@ describe("per-chat billing", () => {
     ]);
     assert.ok(!JSON.stringify(agent.metadata).includes("dangerous"));
   });
+  it("keeps a chat that never asks that way on the other provider, and copies no other mode", async () => {
+    for (const [from, to, currentModeId, modeId] of [
+      ["claude", "codex", "bypassPermissions", "full-access"],
+      ["codex", "claude", "full-access", "bypassPermissions"],
+      ["claude", "codex", "plan", undefined],
+      ["codex", "claude", "auto", undefined],
+    ] as const) {
+      const { agent, paseo } = chat(from);
+      Object.assign(agent, { currentModeId });
+      let choice: unknown;
+      const switcher = new ChatSwitcher(
+        async () => true,
+        async (_, target, _prompt, picked) => {
+          choice = picked;
+          agent.provider = target;
+          return "ok" as const;
+        },
+      );
+      assert.equal((await switcher.change({ agentId: "chat", from, to }, paseo)).status, "ok");
+      assert.deepEqual(choice, modeId ? { modeId } : {});
+    }
+  });
   it("keeps the intended key if a raced message is already dispatching", async () => {
     const { agent, paseo } = chat();
     const switcher = new ChatSwitcher(
@@ -140,7 +164,8 @@ describe("per-chat billing", () => {
     assert.equal(agent.metadata[historyKey], true);
   });
   it("refuses stale clients, missing keys and background work before mutating anything", async () => {
-    const { agent, ref, queue, calls, move, paseo } = chat();
+    const { agent, ref, queue, jobs, calls, move, paseo } = chat();
+    jobs.push({ id: "b1" });
     let writes = 0;
     ref.setMetadata = async () => {
       writes++;
@@ -168,6 +193,19 @@ describe("per-chat billing", () => {
     assert.equal((await move("claude-key")).status, "busy");
     assert.equal(writes, 0);
     assert.deepEqual(calls, []);
+  });
+  it("moves a chat that only has Paseo's own watches, and stops its jobs only when told to", async () => {
+    for (const [ids, stopJobs, status] of [
+      [["heartbeat:1", "daemon:change-request-watch:2"], false, "ok"],
+      [["heartbeat:1", "b1"], false, "busy"],
+      [["heartbeat:1", "b1"], true, "ok"],
+    ] as const) {
+      const { agent, jobs, paseo, change } = chat();
+      jobs.push(...ids.map((id) => ({ id })));
+      agent.backgroundWork.count = jobs.length;
+      const result = await change.change({ agentId: "chat", from: "claude", to: "codex" }, paseo, { stopJobs });
+      assert.equal(result.status, status);
+    }
   });
   it("handles two taps and work starting during the switch without interrupting a turn", async () => {
     const { agent, move, ref, calls } = chat();
@@ -219,6 +257,17 @@ describe("per-chat billing", () => {
     for (const address of ["https://example.org", "10.0.0.1:6767", "127.0.0.1:0", "localhost:22/x", "127.0.0.1:67777"])
       assert.throws(() => localTarget(address));
   });
+  it("uses Paseo's own socket when paseo.pid names one, and the credential file only on 0.21", async () => {
+    const listen = "127.0.0.1:6767";
+    const credential = async () => "secret";
+    assert.deepEqual(localConnection({ listen, ownerEndpoint: "/run/paseo.sock" }, credential), {
+      address: "/run/paseo.sock",
+      auth: {},
+    });
+    const { address, auth } = localConnection({ listen }, credential);
+    assert.equal(address, listen);
+    assert.equal(await auth.localCredential?.(), "secret");
+  });
   it("keeps native Codex windows, zero balances and refresh timestamps without account details", () => {
     const report: any = {
       sourceId: "codex",
@@ -241,7 +290,24 @@ describe("per-chat billing", () => {
     assert.equal(result?.windows[0].percent, 0);
     assert.equal(result?.balances[0].remaining, 0);
     assert.ok(!JSON.stringify(result).includes("private"));
-    assert.equal(codexReading([report, report]), null);
-    assert.equal(codexReading([]), null);
+    assert.throws(() => codexReading([report, report]));
+    assert.throws(() => codexReading([]));
+  });
+  it("answers everyone who asks for usage meanwhile with one report", async () => {
+    let reads = 0;
+    const read = shared(async () => {
+      reads++;
+      await Promise.resolve();
+      return null;
+    });
+    await Promise.all([read(true), read(false), read(true)]);
+    assert.equal(reads, 1);
+    await read(false);
+    assert.equal(reads, 2);
+  });
+  it("tells a login that no longer works from usage that could not be read", () => {
+    const entry = (report: unknown) => [{ sourceId: "codex", fetchedAt: "now", report }] as never;
+    assert.equal(codexReading(entry({ status: "unavailable", problem: { kind: "rejected", status: 401 } })), null);
+    assert.throws(() => codexReading(entry({ status: "error", error: "timed out" })));
   });
 });

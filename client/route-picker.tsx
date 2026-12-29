@@ -175,10 +175,7 @@ function Picker({ theme, layout, agentId, close, openScreen }: PluginComposerPil
   const ids = [...new Set(["claude", ...(query.data?.ids ?? []), currentId])];
   const cross = selected !== null && providerOf(accountRoute(selected)) !== providerOf(from);
   const busy =
-    agent?.status === "running" ||
-    agent?.status === "initializing" ||
-    agent?.attentionReason === "permission" ||
-    !!agent?.backgroundWork.count;
+    agent?.status === "running" || agent?.status === "initializing" || agent?.attentionReason === "permission";
   async function apply(id: string) {
     setSaving(true);
     try {

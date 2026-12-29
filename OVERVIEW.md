@@ -12,13 +12,16 @@ can be billed first. In the auto-switch settings, enable resume and **Use accoun
 order across providers**. Turn on **Include paid keys in account order** to allow
 separately metered usage. Both choices are off on a fresh installation.
 
-New interactive chats can follow this list or use a manual selection. In a chat,
+New interactive chats can follow this list or use a manual selection. They stay on
+the provider you pick while it may have room. In a chat,
 use the account button above the message box. Changing credentials reopens that
 session. A provider change shares recent history with the new provider, which
 can read previous messages and tool results, and sends a continuation. A chat
 can remember a different model and reasoning setting for each provider.
 
 On confirmed limits, automatic routing tries eligible accounts in list order.
+Chats that stop together move one after the other. A new background job in a chat
+may finish first; one older than ten minutes is stopped, and the next provider is told.
 A waiting chat is checked every minute, including after a plugin reload.
 A new message, manual switch, held queue or archived chat stops the retry.
 Existing chats stay on their selected billing source until another switch.

@@ -13,6 +13,8 @@ const record = z.object({
   workspace: z.string().min(1),
   from: z.enum(routes),
   row: switchRow.schema,
+  // The newest row of the chat when it stopped. Anything newer means that someone went on.
+  seen: z.string().optional(),
 });
 export type Stopped = z.infer<typeof record>;
 const state = z.object({ turns: z.array(record), blocked: z.array(z.tuple([z.string(), z.number().nullable()])) });

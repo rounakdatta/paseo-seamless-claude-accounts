@@ -1,6 +1,7 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import type { CodexUsage } from "../shared/contracts.ts";
 import { accountRoute, codexPlan, keyId, priority, metered } from "../shared/priority.ts";
-import { providerOf, type Provider } from "../shared/routes.ts";
+import type { Provider } from "../shared/routes.ts";
 import { peak, planWindows } from "../shared/usage.ts";
 import { codexConnected } from "./profiles.ts";
 import type { ProfileUsage } from "./codex-usage.ts";
@@ -10,11 +11,15 @@ import type { AccountService } from "./service.ts";
 import type { readCodex } from "./host.ts";
 
 const fresh = (time: string) => Date.parse(time) > Date.now() - 5 * 60_000;
+// Paseo gives the hook that places a new chat 30 seconds, and can need longer to read usage.
+const NEW_CHAT_READ_MS = 10_000;
 export function codexCapacity(report: CodexUsage | null) {
   if (!report || !fresh(report.fetchedAt)) return "unknown";
   const windows = planWindows(report.windows);
-  if (!windows.some((w) => w.id === "five_hour" || w.id === "weekly") || windows.some((w) => w.percent < 0))
-    return "unknown";
+  if (windows.some((w) => w.percent < 0)) return "unknown";
+  // Without windows of its own, a plan runs on its spend cap alone.
+  if (!windows.some((w) => w.id === "five_hour" || w.id === "weekly"))
+    return report.windows.some((w) => w.summary && w.percent >= 100) ? "full" : "unknown";
   return windows.some((w) => w.percent >= 100) ? "full" : "available";
 }
 
@@ -63,7 +68,8 @@ export async function candidates(
   if (needCodex) {
     // Paseo can take half a minute to answer. A new chat whose provider has an account skips it.
     const settled = picked === "codex" ? connected : !!picked && plans.length + unknown.size > 0;
-    const report = settled ? null : await read(force).catch(() => null);
+    const reading = settled ? null : read(force).catch(() => null);
+    const report = await (picked ? Promise.race([reading, sleep(NEW_CHAT_READ_MS, null, { ref: false })]) : reading);
     const capacity = codexCapacity(report);
     if (capacity === "available") plans.push(codexPlan);
     else if (capacity === "unknown" && (connected || report)) unknown.add(codexPlan);
@@ -84,13 +90,13 @@ export async function candidates(
   }
   // A missing reading must never promote a lower paid key past a plan.
   // A key explicitly placed above it is eligible on its own merits.
-  // It does not rule out the provider picked for a new chat either.
-  let uncertain = false;
-  return priority(rules.order, [...plans, ...unknown]).filter((id) => {
-    if (unknown.has(id)) {
-      uncertain = true;
-      return providerOf(accountRoute(id)) === picked;
-    }
-    return !excluded.has(id) && !(uncertain && metered(id));
-  });
+  const order = priority(rules.order, [...plans, ...unknown]);
+  const doubt = order.findIndex((id) => unknown.has(id));
+  const known = order.filter(
+    (id, i) => !unknown.has(id) && !excluded.has(id) && (!metered(id) || doubt < 0 || i < doubt),
+  );
+  // Trying a plan that cannot be read beats stopping, so those come last. An existing chat can
+  // only reach the Claude account its workspace is on.
+  const reachable = (id: string) => accountRoute(id) !== "claude" || id === current || picked === "claude";
+  return [...known, ...order.filter((id) => unknown.has(id) && reachable(id))];
 }

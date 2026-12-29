@@ -25,8 +25,8 @@ export function SwitchNotice({ item, theme }: PluginTimelineItemProps<SwitchRow>
   const color = exhausted ? theme.colors.statusWarning : theme.colors.accent;
   const message = exhausted
     ? [
-        text.t(item.data.waiting ? "waiting" : "rowExhausted"),
-        nextReset === null ? "" : text.t("rowNextReset", { time: text.relative(nextReset, now) }),
+        text.t(item.data.jobs ? "waitingJobs" : item.data.waiting ? "waiting" : "rowExhausted"),
+        nextReset === null || item.data.jobs ? "" : text.t("rowNextReset", { time: text.relative(nextReset, now) }),
       ]
         .filter(Boolean)
         .join(" ")

@@ -20,6 +20,8 @@ can read previous messages and tool results, and sends a continuation. A chat
 can remember a different model and reasoning setting for each provider.
 
 On confirmed limits, automatic routing tries eligible accounts in list order.
+Chats that stop together move one after the other. A new background job in a chat
+may finish first; one older than ten minutes is stopped, and the next provider is told.
 A waiting chat is checked every minute, including after a plugin reload.
 A new message, manual switch, held queue or archived chat stops the retry.
 Existing chats stay on their selected billing source until another switch.

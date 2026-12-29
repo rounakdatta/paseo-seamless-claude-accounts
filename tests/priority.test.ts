@@ -1,11 +1,13 @@
 import { test, type TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { billingKey, providerOf, type Provider, type Route } from "../shared/routes.ts";
 import { balanceAmount } from "../shared/balances.ts";
 import { configured, priority, codexPlan, keyId } from "../shared/priority.ts";
-import { preferences, type Change, type SwitchRow } from "../shared/contracts.ts";
+import { preferences, type Change, type Result, type SwitchRow } from "../shared/contracts.ts";
 import { Failover, codexLimited, keyLimited } from "../server/failover.ts";
 import { saveKey } from "../server/keys.ts";
+import { WaitingTurns } from "../server/waiting.ts";
 import { addProfile, codexLogin, fixture, service, setLive } from "./helpers.ts";
 
 const claudeKey = keyId("claude"),
@@ -41,7 +43,7 @@ test("only a terminal provider error counts as a retry limit", () => {
   assert.ok(!keyLimited({ kind: "completed" }, [{ type: "user_message", text: "Invalid API key" }]));
   assert.ok(!keyLimited(failed("We should handle insufficient_quota"), []));
 });
-async function setup(t: TestContext, second = false) {
+async function setup(t: TestContext, second = false, five = 10) {
   const f = await fixture();
   t.after(f.cleanup);
   const email = "first@example.test";
@@ -49,7 +51,7 @@ async function setup(t: TestContext, second = false) {
   if (second) await addProfile(f.home, "two", { email: "other@example.test" });
   await setLive(f.home, { email });
   const { service: s } = service(f, {
-    ["at-" + email]: { five: 10, week: 20 },
+    ["at-" + email]: { five, week: 20 },
     "at-other@example.test": { five: 30, week: 40 },
   });
   await s.know(["project"], { ws: "project" });
@@ -66,27 +68,52 @@ async function setup(t: TestContext, second = false) {
   const changes: Change[] = [];
   const sent: string[] = [];
   const notes: SwitchRow[] = [];
-  const state = { turnId: "t1", route: "claude" as Route, held: false, running: false, archived: false, reads: 0 };
+  const state = {
+    turnId: "t1",
+    route: "claude" as Route,
+    held: false,
+    running: false,
+    archived: false,
+    reads: 0,
+    broken: false,
+    silent: false,
+    rows: null as { turnId?: string; item: { type: string } }[] | null,
+    move: (to: Route): Result["status"] => {
+      state.route = to;
+      return "ok";
+    },
+    jobs: [] as { id: string; description: string; command: string; startedAt: string }[],
+  };
   const agent = () => ({
     id: "chat",
     provider: providerOf(state.route),
     workspaceId: "ws",
     metadata: state.route.endsWith("-key") ? { [billingKey]: providerOf(state.route) } : {},
     status: state.running ? "running" : "idle",
+    backgroundWork: { count: state.jobs.length },
     pendingPermissions: [],
     archivedAt: state.archived ? now() : null,
   });
   const paseo: any = {
     agents: {
       ref: () => ({
-        refresh: async () => ({ agent: agent() }),
+        refresh: async () => {
+          if (state.broken) throw new Error("Paseo did not answer.");
+          return { agent: agent() };
+        },
         queue: { list: async () => ({ items: [], held: state.held }) },
+        backgroundWork: { list: async () => state.jobs },
         send: async (message: string) => {
           sent.push(message);
         },
         timeline: {
-          refetch: async () => ({ entries: [{ turnId: state.turnId, item: { type: "user_message" } }] }),
-          append: async ({ data }: { data: SwitchRow }) => notes.push(data),
+          refetch: async () => ({
+            entries: state.rows ?? [{ turnId: state.turnId, item: { type: "user_message" } }],
+          }),
+          append: async ({ data }: { data: SwitchRow }) => {
+            if (state.silent) throw new Error("Only plugin sessions can append plugin timeline items");
+            notes.push(data);
+          },
         },
       }),
     },
@@ -98,8 +125,7 @@ async function setup(t: TestContext, second = false) {
     {
       change: async (input) => {
         changes.push(input);
-        state.route = input.to;
-        return { status: "ok" };
+        return { status: state.move(input.to) };
       },
     },
     async () => {
@@ -107,8 +133,8 @@ async function setup(t: TestContext, second = false) {
       return report;
     },
   );
-  const fail = (turnId: string, route: Route) => {
-    state.turnId = turnId;
+  const fail = (turnId: string, route: Route, newest = turnId) => {
+    state.turnId = newest;
     state.route = route;
     return router.onTurnEnded(
       {
@@ -129,7 +155,7 @@ async function setup(t: TestContext, second = false) {
     );
   };
   const first = async (picked: Provider) => (await router.first("ws", paseo, picked))?.route ?? null;
-  return { f, s, prefs, report, router, changes, sent, notes, state, first, fail };
+  return { f, s, prefs, report, router, changes, sent, notes, state, agent, paseo, first, fail };
 }
 
 test("a new chat stays on the picked provider and never waits for a usage report", async (t) => {
@@ -161,8 +187,9 @@ test("new chats, workspace restrictions, key opt-out, stale readings and paid pr
   assert.equal(await first("claude"), "claude-key");
   await s.reorder(["one", codexPlan, codexKey, claudeKey]);
   assert.equal(await first("claude"), "codex");
+  // Better a plan that cannot be read than none, and never the paid key below it.
   report.fetchedAt = new Date(0).toISOString();
-  assert.equal(await first("claude"), null);
+  assert.equal(await first("claude"), "codex");
   report.fetchedAt = now();
   report.windows[0].percent = 100;
   assert.equal(await first("claude"), "codex-key");
@@ -211,6 +238,153 @@ test("automatic paid fallback follows both keys once and waits when all four are
   assert.deepEqual(
     changes.map((c) => c.to),
     ["codex", "codex-key", "claude-key", "codex-key"],
+  );
+});
+const job = (id: string, minutes: number) => ({
+  id,
+  description: "Build the site",
+  command: "make " + id,
+  startedAt: new Date(Date.now() - minutes * 60_000).toISOString(),
+});
+test("a new job finishes before its chat moves, and the next provider hears which jobs were stopped", async (t) => {
+  const { changes, fail, notes, router, state } = await setup(t);
+  state.jobs = [job("new", 1), job("old", 60)];
+  await fail("a", "claude");
+  await router.retry();
+  assert.equal(changes.length, 0);
+  assert.deepEqual([notes.at(-1)?.waiting, notes.at(-1)?.jobs], [true, true]);
+  state.jobs = [job("old", 61), job("heartbeat:1", 1)];
+  await router.retry();
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].to, "codex");
+  assert.match(changes[0].prompt ?? "", /^continue\n[^]*Build the site `make old`$/);
+});
+test("Paseo's own watches never hold a chat back", async (t) => {
+  const { changes, fail, state } = await setup(t);
+  state.jobs = [job("heartbeat:1", 1), job("daemon:change-request-watch:2", 1)];
+  await fail("a", "claude");
+  assert.deepEqual([changes[0]?.to, changes[0]?.prompt], ["codex", "continue"]);
+});
+test("a chat with a running job goes on at once with the next Claude account", async (t) => {
+  const { s, changes, fail, sent, state } = await setup(t, true);
+  await s.reorder(["one", "two", codexPlan, claudeKey, codexKey]);
+  state.jobs = [job("new", 1)];
+  await fail("a", "claude");
+  assert.deepEqual([sent, changes], [["continue"], []]);
+});
+test("a call that fails only delays a stopped chat, also across a plugin reload", async (t) => {
+  const { f, changes, fail, router, state } = await setup(t, false, 100);
+  state.broken = true;
+  await assert.rejects(fail("a", "claude"));
+  assert.deepEqual(
+    (await new WaitingTurns(f.store.paths.data).read()).turns.map((turn) => turn.turnId),
+    ["a"],
+  );
+  state.broken = false;
+  await router.retry();
+  assert.deepEqual(
+    changes.map((c) => c.to),
+    ["codex"],
+  );
+});
+test("a chat still goes on when its note cannot be added, as after a plugin reload", async (t) => {
+  const { s, fail, sent, state } = await setup(t, true);
+  await s.reorder(["one", "two", codexPlan, claudeKey, codexKey]);
+  state.silent = true;
+  await fail("a", "claude");
+  assert.deepEqual(sent, ["continue"]);
+});
+test("a turn that Claude started by itself and left no row still moves, unless a newer one started", async (t) => {
+  const { changes, fail, router } = await setup(t);
+  await fail("lost", "claude", "earlier");
+  await router.started("chat", "wake");
+  await router.started("chat", "newer");
+  await fail("wake", "claude", "earlier");
+  assert.equal(changes.length, 0);
+  await router.started("chat", "wake-2");
+  await fail("wake-2", "claude", "earlier");
+  assert.deepEqual(
+    changes.map((c) => c.to),
+    ["codex"],
+  );
+});
+for (const [when, kind] of [
+  ["at once", "failed"],
+  ["after its answer was due", "failed"],
+  ["at once", "canceled"],
+] as const) {
+  test("a move that took " + when + ", with a first turn that " + kind, async (t) => {
+    const { agent, changes, fail, notes, paseo, prefs, router, sent, state } = await setup(t);
+    prefs.apiFallback = false;
+    const taken = () => {
+      state.route = "codex";
+      state.rows = ["provider_switch", "user_message", "assistant_message"].map((type) => ({ item: { type } }));
+    };
+    state.move = () => {
+      if (when !== "at once") return "failed";
+      taken();
+      return "moved";
+    };
+    await fail("a", "claude");
+    taken();
+    const outcome = kind === "failed" ? { kind, error: { message: "Could not start" } } : { kind, reason: "stopped" };
+    await router.onTurnEnded({ agent: agent(), turnId: null, outcome }, paseo);
+    notes.length = 0;
+    await router.retry();
+    await router.retry();
+    assert.deepEqual([changes.length, sent, notes], [1, kind === "failed" ? ["continue"] : [], []]);
+  });
+}
+test("a chat stays saved while Paseo works on its move, and is asked again if that fails", async (t) => {
+  const { changes, fail, prefs, router, state } = await setup(t);
+  prefs.apiFallback = false;
+  const { move } = state;
+  state.move = () => {
+    state.running = true;
+    return "failed";
+  };
+  await fail("a", "claude");
+  await router.retry();
+  assert.equal(changes.length, 1);
+  state.running = false;
+  state.move = move;
+  await router.retry();
+  assert.deepEqual([changes.length, state.route], [2, "codex"]);
+});
+test("chats that stop together move one after the other", async (t) => {
+  const { s, agent, paseo, prefs, report } = await setup(t);
+  const moved: string[] = [];
+  let [moving, most] = [0, 0];
+  const change = async ({ agentId }: Change): Promise<Result> => {
+    most = Math.max(most, ++moving);
+    await sleep(100);
+    moving--;
+    moved.push(agentId);
+    return { status: "ok" };
+  };
+  const router = new Failover(
+    s,
+    async () => prefs,
+    async () => "project",
+    { change },
+    async () => report,
+  );
+  const outcome = { kind: "failed" as const, error: { message: "You've hit your session limit" } };
+  await Promise.all(
+    ["a", "b", "c"].map((id) => router.onTurnEnded({ agent: { ...agent(), id }, turnId: "t1", outcome }, paseo)),
+  );
+  assert.deepEqual([most, moved.sort()], [1, ["a", "b", "c"]]);
+});
+test("a plan that cannot be read is tried after the others and before a paid key", async (t) => {
+  const { s, changes, fail, report } = await setup(t, true);
+  await s.reorder([codexPlan, "one", "two", codexKey, claudeKey]);
+  report.fetchedAt = new Date(0).toISOString();
+  await fail("a", "claude");
+  assert.equal(changes.length, 0);
+  await fail("b", "claude");
+  assert.deepEqual(
+    changes.map((c) => c.to),
+    ["codex"],
   );
 });
 for (const interrupt of ["none", "message", "queue", "archived", "manual", "off"]) {

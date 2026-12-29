@@ -82,7 +82,8 @@ test("a used-up spend cap does not fill a Codex plan that still has room", () =>
   const cap = window("individual_limit", 100);
   assert.equal(capacity(window("five_hour", 0), window("weekly", 0), cap), "available");
   assert.equal(capacity(window("five_hour", 100), window("weekly", 0), cap), "full");
-  assert.equal(capacity(cap), "unknown");
+  assert.equal(capacity(cap), "full");
+  assert.equal(capacity(window("individual_limit", 40)), "unknown");
 });
 
 for (const from of ["claude", "codex"] as const) {
@@ -119,6 +120,9 @@ for (const from of ["claude", "codex"] as const) {
     const paseo: any = {
       agents: {
         ref: () => ({
+          refresh: async () => ({ agent: { ...agent, status: "idle", pendingPermissions: [] } }),
+          queue: { list: async () => ({ held: false, items: [] }) },
+          backgroundWork: { list: async () => [] },
           timeline: {
             append: async () => {},
             refetch: async () => ({
@@ -156,13 +160,17 @@ for (const from of ["claude", "codex"] as const) {
     await run();
     assert.deepEqual(changes, [{ agentId: "a", from, to: from === "codex" ? "claude" : "codex", prompt: "continue" }]);
     if (from === "claude") {
+      const later: Change[] = changes;
       report.windows[0].id = "individual_limit";
       await run({ id: "spendOnly" });
       report.windows[0].id = "weekly";
       report.fetchedAt = new Date(Date.now() - 360000).toISOString();
       await run({ id: "stale" });
       report.fetchedAt = new Date().toISOString();
-      assert.equal(changes.length, 1);
+      assert.deepEqual(
+        later.splice(1).map((c) => c.agentId),
+        ["spendOnly", "stale"],
+      );
     }
     report.windows[0].percent = 100;
     if (from === "codex")

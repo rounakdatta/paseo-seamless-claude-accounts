@@ -193,8 +193,9 @@ a replaced key. The optional terminal helper still manages the original unnamed 
 
 For subscriptions, use **Add account** and choose a provider. Claude gives you a
 link and a code to paste back. For Codex, copy the device code and open the sign-in
-page. The form closes after approval. **Sign in again** on a Codex card lets you reconnect
-that specific login or remove an added account. Host sign-in stays separate.
+page. The form closes after approval. **Manage sign-in** on an added Codex card lets you
+reconnect that specific login or remove it. A card asks you to **Sign in again** only when
+OpenAI refuses its login. Host sign-in stays separate.
 
 ## Usage and credits
 
@@ -266,15 +267,18 @@ and moves the draft to the other provider only when there is none. Manual choice
 it for that draft. A chat that never asks for permission stays that way on the other
 provider. Existing chats keep their current provider and billing until you switch or a limit
 is reached. On a confirmed limit, the plugin tries eligible accounts from the top, skipping
-blocked logins. A higher key can be billed before a plan. The plugin avoids promoting a
-lower key past a subscription with unknown usage. Claude workspace restrictions apply to
-Claude subscriptions. Provider handoffs share history, so only enable them for work that can
+blocked logins. A plan whose usage cannot be read is tried after the others. A higher key can
+be billed before a plan. The plugin avoids promoting a lower key past a subscription with
+unknown usage. Claude workspace restrictions apply to Claude subscriptions. Provider handoffs share history, so only enable them for work that can
 be shared.
 
 A handoff sends one continuation. A second limit on a new destination can advance again.
-A chat waiting for capacity is checked every minute and after a new login or key. To stop a
-pending retry, send a new message, change accounts or turn off resume. Reopening the plugin
-rechecks the last turn, queue and chat status before resuming. An automatic key selection
+Changing provider ends the shells and monitors that run inside a chat. A job started less than
+ten minutes ago finishes first. An older one is stopped, and the continuation names it. Chats
+that stop together move one after the other. A chat that waits for capacity or for a job, or
+whose move did not go through, is checked every minute, also after a plugin reload, and right
+after a new login or key. To stop a pending retry, send a new message, change accounts or turn
+off resume. Reopening the plugin rechecks the last turn, queue and chat status before resuming. An automatic key selection
 remains in effect for that conversation until another switch. Switch back manually to stop
 metered billing on the next turn.
 
@@ -296,8 +300,9 @@ A preemptive switch only lands on an account that is below both thresholds, so t
 never trade places on every check. If no account is ready, the plugin posts a notice.
 Automatic waiting and retries require ordered routing in a foreground workspace.
 
-Limit detection reads the notice Claude Code prints in place of an answer. It only matches a
-short message that ends the turn, so a reply that merely talks about limits never triggers it.
+Limit detection reads the notice Claude Code prints in place of an answer, and the reason that
+Paseo 0.22 gives for a failed turn. A notice only counts as a short message that ends the turn,
+so a reply that merely talks about limits never triggers it.
 
 ## How it works
 

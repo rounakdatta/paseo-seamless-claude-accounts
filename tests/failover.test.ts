@@ -30,6 +30,9 @@ describe("isLimitNotice", () => {
       "You're out of usage credits. Run /usage-credits to keep using Opus or /model to switch models.",
       "Your org is out of usage · add funds to continue",
       "Your org is out of usage · contact your admin",
+      "Your organization is out of usage credits for Claude Code · Ask your billing team to add credits",
+      "You've hit your monthly spend limit. See Usage in Settings or switch models to continue this chat.",
+      "Fable 5 requires usage credits. Switch models to continue.",
     ]) {
       assert.ok(isLimitNotice(text), text);
     }
@@ -56,6 +59,9 @@ describe("hitLimit", () => {
   it("reads a failed turn's message", () => {
     assert.ok(hitLimit({ kind: "failed", error: { message: "You've hit your weekly limit" } }, []));
     assert.ok(!hitLimit({ kind: "failed", error: { message: "network down" } }, []));
+    const said = (message: string) => hitLimit({ kind: "failed", error: { message, code: "rate_limit" } }, []);
+    assert.ok(said("Any new wording"));
+    assert.ok(!said("API Error: Server is temporarily limiting requests (not your usage limit)"));
   });
 
   it("reads the turn's last reply and nothing before the user's message", () => {

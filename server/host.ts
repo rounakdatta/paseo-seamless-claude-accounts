@@ -111,9 +111,11 @@ export async function moveChat(agentId: string, provider: Provider, text: string
 
 export function codexReading(reports: UsageReportEntry[]): CodexUsage | null {
   const matches = reports.filter((r) => r.sourceId === "codex");
-  if (matches.length !== 1) return null; // never present another store's account as the CLI login
+  if (matches.length !== 1) throw new Error("No single Codex report."); // never present another store's account as the CLI login
   const { report, fetchedAt, successfulAt } = matches[0];
-  if (report.status !== "available") return null;
+  // Null means that the login does not work. A read that failed passes by itself.
+  if (report.status === "unavailable") return null;
+  if (report.status !== "available") throw new Error("Codex usage could not be read.");
   return {
     fetchedAt: successfulAt ?? fetchedAt,
     plan: report.planLabel ?? null,
@@ -140,4 +142,16 @@ export async function readCodex(force: boolean) {
     if (force && ids.length) ({ reports } = await client.listUsageReports({ reportIds: ids, forceRefresh: true }));
     return codexReading(reports);
   });
+}
+
+// Chats tend to stop together, and a report can take half a minute. Whoever asks while one is on
+// its way gets that one.
+export function shared(read: typeof readCodex): typeof readCodex {
+  let reading: ReturnType<typeof readCodex> | undefined;
+  return (force) => {
+    reading ??= read(force).finally(() => {
+      reading = undefined;
+    });
+    return reading;
+  };
 }

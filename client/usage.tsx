@@ -23,6 +23,9 @@ export function CodexCard({
   stale,
   login,
 }: Props & { now: number; profile?: string; usage?: CodexUsage | null; stale: boolean; login(): void }) {
+  // A card means that the host has a login. Only a refused one needs a new sign-in: a reading that
+  // failed for any other reason comes back by itself.
+  const refused = !usage && !stale;
   return (
     <View style={s.card}>
       <View style={s.row}>
@@ -63,11 +66,13 @@ export function CodexCard({
           </Text>
         </>
       ) : (
-        <Text style={s.muted}>{text.t("codexMissing")}</Text>
+        <Text style={refused ? s.warning : s.muted}>{text.t(refused ? "codexRefused" : "codexUnread")}</Text>
       )}
-      <Pressable accessibilityRole="button" onPress={login} style={s.secondary}>
-        <Text style={s.secondaryText}>{text.t("signInAgain")}</Text>
-      </Pressable>
+      {refused || profile ? (
+        <Pressable accessibilityRole="button" onPress={login} style={s.secondary}>
+          <Text style={s.secondaryText}>{text.t(refused ? "signInAgain" : "manageLogin")}</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }

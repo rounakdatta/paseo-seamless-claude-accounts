@@ -1,7 +1,7 @@
 import { ChatSwitcher } from "./server/switch.ts";
 import { earlierChat } from "./server/history.ts";
 import { hasKey, removeKey, saveKey, validKey } from "./server/keys.ts";
-import { readCodex } from "./server/host.ts";
+import { readCodex, shared } from "./server/host.ts";
 import {
   codexConnected,
   environmentFor,
@@ -126,7 +126,8 @@ export default function contribute(server: PluginServerContext) {
     if (!projectOf.has(workspaceId)) unknownSince.set(workspaceId, Date.now());
     return projectOf.get(workspaceId) ?? null;
   };
-  const failover = new Failover(service, readPreferences, resolveProject, switcher);
+  const readReport = shared(readCodex);
+  const failover = new Failover(service, readPreferences, resolveProject, switcher, readReport);
 
   // Chats whose session opened without a workspace link cannot follow a switch. Reopening an idle
   // one resumes the same conversation through the session hook, which gives it its link. Each chat
@@ -249,16 +250,12 @@ export default function contribute(server: PluginServerContext) {
     return result;
   });
   let previous: CodexUsage | null = null;
-  let reading: Promise<CodexUsage | null> | undefined;
   server.handle(backends, async ({ refresh }) => {
     const profiles = failover.profiles.list(refresh);
     const configured = await keys();
     let stale = false;
     try {
-      reading ??= readCodex(refresh).finally(() => {
-        reading = undefined;
-      });
-      previous = await reading;
+      previous = await readReport(refresh);
     } catch {
       stale = true;
     }
@@ -349,10 +346,9 @@ export default function contribute(server: PluginServerContext) {
     if (route !== provider) next.metadata[billingKey] = provider;
     return next;
   });
-  server.addHook("agent.turn.before", async ({ agent, turnId }) => {
-    if (routeOf(agent) === "claude") await failover.started(agent.id, turnId);
-    else await failover.cancelWaiting(agent.id);
-  });
+  server.addHook("agent.turn.before", ({ agent, turnId }) =>
+    failover.started(agent.id, turnId, routeOf(agent) === "claude"),
+  );
   server.addHook("agent.turn.after", async (event, { paseo }) => {
     if (switcher.pending(event.agent.id)) {
       // An immediate quota rejection can arrive inside switchAgentProvider.

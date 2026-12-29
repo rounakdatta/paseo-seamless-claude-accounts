@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { profileKey, namedId } from "../shared/priority.ts";
 import { ChatSwitcher, handoffPrompt } from "../server/switch.ts";
 import { billingKey, historyKey, routeOf, providerOf, routes, type Route } from "../shared/routes.ts";
-import { localTarget, codexReading, type HostClient } from "../server/host.ts";
+import { localConnection, localTarget, codexReading, type HostClient } from "../server/host.ts";
 import type { createLeanHostClient } from "@getpaseo/client/node/lean";
 
 // Compile-time check only. The host provides this client at runtime.
@@ -126,6 +126,28 @@ describe("per-chat billing", () => {
     ]);
     assert.ok(!JSON.stringify(agent.metadata).includes("dangerous"));
   });
+  it("keeps a chat that never asks that way on the other provider, and copies no other mode", async () => {
+    for (const [from, to, currentModeId, modeId] of [
+      ["claude", "codex", "bypassPermissions", "full-access"],
+      ["codex", "claude", "full-access", "bypassPermissions"],
+      ["claude", "codex", "plan", undefined],
+      ["codex", "claude", "auto", undefined],
+    ] as const) {
+      const { agent, paseo } = chat(from);
+      Object.assign(agent, { currentModeId });
+      let choice: unknown;
+      const switcher = new ChatSwitcher(
+        async () => true,
+        async (_, target, _prompt, picked) => {
+          choice = picked;
+          agent.provider = target;
+          return "ok" as const;
+        },
+      );
+      assert.equal((await switcher.change({ agentId: "chat", from, to }, paseo)).status, "ok");
+      assert.deepEqual(choice, modeId ? { modeId } : {});
+    }
+  });
   it("keeps the intended key if a raced message is already dispatching", async () => {
     const { agent, paseo } = chat();
     const switcher = new ChatSwitcher(
@@ -218,6 +240,17 @@ describe("per-chat billing", () => {
     assert.equal(localTarget("[::]:6767"), "[::1]:6767");
     for (const address of ["https://example.org", "10.0.0.1:6767", "127.0.0.1:0", "localhost:22/x", "127.0.0.1:67777"])
       assert.throws(() => localTarget(address));
+  });
+  it("uses Paseo's own socket when paseo.pid names one, and the credential file only on 0.21", async () => {
+    const listen = "127.0.0.1:6767";
+    const credential = async () => "secret";
+    assert.deepEqual(localConnection({ listen, ownerEndpoint: "/run/paseo.sock" }, credential), {
+      address: "/run/paseo.sock",
+      auth: {},
+    });
+    const { address, auth } = localConnection({ listen }, credential);
+    assert.equal(address, listen);
+    assert.equal(await auth.localCredential?.(), "secret");
   });
   it("keeps native Codex windows, zero balances and refresh timestamps without account details", () => {
     const report: any = {

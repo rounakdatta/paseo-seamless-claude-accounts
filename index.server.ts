@@ -12,7 +12,7 @@ import {
 } from "./server/profiles.ts";
 import { CodexLogin } from "./server/codex-login.ts";
 import { accountOf, codexPlan, configured, namedId, profileKey, profileName, priority } from "./shared/priority.ts";
-import { billingKey, historyKey, priorityKey, providerOf, routeOf } from "./shared/routes.ts";
+import { billingKey, carriedMode, historyKey, priorityKey, providerOf, routeOf } from "./shared/routes.ts";
 import { accessSync, constants } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -332,7 +332,7 @@ export default function contribute(server: PluginServerContext) {
     const next = { ...request, metadata: { ...metadata } };
     Reflect.deleteProperty(next.metadata, priorityKey);
     if (!workspaceId || metadata[billingKey]) return next;
-    const first = await failover.first(workspaceId, paseo).catch(() => null);
+    const first = await failover.first(workspaceId, paseo, config.provider).catch(() => null);
     if (!first) return next;
     const { route, id } = first;
     if (profileName(id)) next.metadata[profileKey] = id;
@@ -344,6 +344,7 @@ export default function contribute(server: PluginServerContext) {
       delete next.config.modeId;
       delete next.config.model;
       delete next.config.thinkingOptionId;
+      Object.assign(next.config, carriedMode(config.modeId, provider));
     }
     if (route !== provider) next.metadata[billingKey] = provider;
     return next;

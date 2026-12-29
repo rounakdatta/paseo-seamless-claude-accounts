@@ -7,7 +7,7 @@ import { busy } from "./switch.ts";
 import { WaitingTurns, type Stopped } from "./waiting.ts";
 import { readCodex, withPaseo } from "./host.ts";
 import type { ChatSwitcher } from "./switch.ts";
-import { routeOf, providerOf, type Route } from "../shared/routes.ts";
+import { routeOf, providerOf, type Provider, type Route } from "../shared/routes.ts";
 import type { AccountService } from "./service.ts";
 
 // "You've hit your session limit · resets 11:30pm". Anchored and short so replies that merely
@@ -218,7 +218,12 @@ export class Failover {
       this.#retrying = false;
     }
   }
-  async #options(workspace: string, prefs: Preferences, force: boolean, localClaude?: string | null) {
+  async #options(
+    workspace: string,
+    prefs: Preferences,
+    force: boolean,
+    { localClaude, picked }: { localClaude?: string | null; picked?: Provider } = {},
+  ) {
     for (const [id, until] of this.#blocked) if (Date.now() >= until) this.#blocked.delete(id);
     return candidates(this.#service, this.#codex, workspace, {
       profiles: this.profiles,
@@ -226,14 +231,18 @@ export class Failover {
       paid: prefs.apiFallback,
       force,
       localClaude,
+      picked,
     });
   }
 
-  async first(workspace: string, paseo: PaseoApi) {
+  // A new chat stays on the provider picked for it while one of its accounts may have room, but
+  // never spends on a key out of turn to do so. Otherwise it follows the order.
+  async first(workspace: string, paseo: PaseoApi, picked: Provider) {
     await this.#loaded;
     const prefs = await this.#preferences();
     if (!automatic(prefs) || !(await this.#known(workspace, paseo))) return null;
-    const [id] = await this.#options(workspace, prefs, false);
+    const ids = await this.#options(workspace, prefs, false, { picked });
+    const id = ids.find((id, i) => providerOf(accountRoute(id)) === picked && (i === 0 || !metered(id))) ?? ids[0];
     if (!id) return null;
     const latest = await this.#preferences();
     if (!automatic(latest) || (!latest.apiFallback && metered(id))) return null;
@@ -289,7 +298,9 @@ export class Failover {
     if (!this.#switcher || !(await this.#current(job, from))) return this.cancel(id);
     const known = await this.#known(workspace, paseo);
     const options = known
-      ? await this.#options(workspace, prefs, !retry, !retry && from === "claude" ? row.to : undefined)
+      ? await this.#options(workspace, prefs, !retry, {
+          localClaude: !retry && from === "claude" ? row.to : undefined,
+        })
       : [];
     if (this.#disposed || (retry && this.#waiting.get(id)?.turnId !== job.turnId)) return;
     if (!(await this.#current(job, from))) return this.cancel(id);

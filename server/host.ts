@@ -16,7 +16,7 @@ export interface HostClient {
   getLastServerInfoMessage(): { serverId: string } | null;
   switchAgentProvider(
     id: string,
-    input: ModelChoice & { provider: Provider; text: string; messageId: string },
+    input: Choice & { provider: Provider; text: string; messageId: string },
   ): Promise<{ deliveryStatus?: "queued"; agent?: { provider: string } }>;
   withdrawAgentQueueItem(id: string, messageId: string): Promise<{ withdrawn: boolean }>;
   listUsageReports(options?: { reportIds: string[]; forceRefresh: boolean }): Promise<{ reports: UsageReportEntry[] }>;
@@ -31,9 +31,21 @@ export function localTarget(listen: string) {
   return (listen.startsWith("[") ? "[::1]:" : "127.0.0.1:") + port;
 }
 
+// Paseo 0.22 takes local owners on a private socket, named in paseo.pid. It ignores the
+// credential file that 0.21 reads over TCP.
+export function localConnection(pid: { listen: string; ownerEndpoint?: string }, credential: () => Promise<string>) {
+  return pid.ownerEndpoint
+    ? { address: pid.ownerEndpoint, auth: {} }
+    : { address: localTarget(pid.listen), auth: { localCredential: credential } };
+}
+
 export async function withHost<T>(run: (client: HostClient) => Promise<T>): Promise<T> {
   const root = process.env.PASEO_HOME || join(homedir(), ".paseo");
-  const pid = JSON.parse(await readFile(join(root, "paseo.pid"), "utf8")) as { listen: string; serverId: string };
+  const pid = JSON.parse(await readFile(join(root, "paseo.pid"), "utf8")) as {
+    listen: string;
+    serverId: string;
+    ownerEndpoint?: string;
+  };
   if (!pid.serverId) throw new Error("Missing Paseo server ID.");
   const sdk = createRequire(process.argv[1])("@getpaseo/client/node/lean") as {
     createLeanHostClient(
@@ -42,15 +54,18 @@ export async function withHost<T>(run: (client: HostClient) => Promise<T>): Prom
         clientId: string;
         clientType: "cli";
         reconnect: { enabled: false };
-        localCredential: () => Promise<string>;
+        localCredential?: () => Promise<string>;
       },
     ): HostClient;
   };
-  const client = sdk.createLeanHostClient(localTarget(pid.listen), {
+  const { address, auth } = localConnection(pid, async () =>
+    (await readFile(join(root, "local-credential"), "utf8")).trim(),
+  );
+  const client = sdk.createLeanHostClient(address, {
     clientId: "seamless-" + randomUUID(),
     clientType: "cli",
     reconnect: { enabled: false },
-    localCredential: async () => (await readFile(join(root, "local-credential"), "utf8")).trim(),
+    ...auth,
   });
   try {
     await client.connect();
@@ -77,7 +92,9 @@ export interface ModelChoice {
   thinkingOptionId?: string;
 }
 
-export async function moveChat(agentId: string, provider: Provider, text: string, choice: ModelChoice) {
+type Choice = ModelChoice & { modeId?: string };
+
+export async function moveChat(agentId: string, provider: Provider, text: string, choice: Choice) {
   return withHost(async (client) => {
     const messageId = randomUUID();
     const result = await client.switchAgentProvider(agentId, { provider, text, messageId, ...choice });

@@ -1,6 +1,6 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { Change, Result } from "../shared/contracts.ts";
-import { billingKey, historyKey, providerOf, routeOf, type Provider } from "../shared/routes.ts";
+import { billingKey, carriedMode, historyKey, providerOf, routeOf, type Provider } from "../shared/routes.ts";
 import { accountOf, namedId, profileKey, profileName } from "../shared/priority.ts";
 import { moveChat, type ModelChoice } from "./host.ts";
 
@@ -20,7 +20,7 @@ export function busy(agent: Agent) {
 }
 
 // Store only the last model and explicit effort for this chat and provider.
-// Permission modes, tools and provider options belong to the destination.
+// Other permission modes than "never ask", tools and provider options belong to the destination.
 const modelKey = (provider: string) => "seamless-claude-accounts.model." + provider;
 
 function modelChoice(value: unknown): ModelChoice {
@@ -110,7 +110,10 @@ export class ChatSwitcher {
           return { status: "busy" };
         }
         if (cross) {
-          const choice = modelChoice(before.metadata?.[modelKey(provider)]);
+          const choice = {
+            ...modelChoice(before.metadata?.[modelKey(provider)]),
+            ...carriedMode(before.currentModeId, provider),
+          };
           const response = await this.#move(agentId, provider, prompt ?? handoffPrompt, choice);
           if (response === "queued") return { status: "queued" };
         } else {

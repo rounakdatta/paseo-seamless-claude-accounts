@@ -1,12 +1,12 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { billingKey, providerOf, type Route } from "../shared/routes.ts";
+import { billingKey, providerOf, type Provider, type Route } from "../shared/routes.ts";
 import { balanceAmount } from "../shared/balances.ts";
 import { configured, priority, codexPlan, keyId } from "../shared/priority.ts";
 import { preferences, type Change, type SwitchRow } from "../shared/contracts.ts";
 import { Failover, codexLimited, keyLimited } from "../server/failover.ts";
 import { saveKey } from "../server/keys.ts";
-import { addProfile, fixture, service, setLive } from "./helpers.ts";
+import { addProfile, codexLogin, fixture, service, setLive } from "./helpers.ts";
 
 const claudeKey = keyId("claude"),
   codexKey = keyId("codex");
@@ -66,7 +66,7 @@ async function setup(t: TestContext, second = false) {
   const changes: Change[] = [];
   const sent: string[] = [];
   const notes: SwitchRow[] = [];
-  const state = { turnId: "t1", route: "claude" as Route, held: false, running: false, archived: false };
+  const state = { turnId: "t1", route: "claude" as Route, held: false, running: false, archived: false, reads: 0 };
   const agent = () => ({
     id: "chat",
     provider: providerOf(state.route),
@@ -102,7 +102,10 @@ async function setup(t: TestContext, second = false) {
         return { status: "ok" };
       },
     },
-    async () => report,
+    async () => {
+      state.reads++;
+      return report;
+    },
   );
   const fail = (turnId: string, route: Route) => {
     state.turnId = turnId;
@@ -125,34 +128,46 @@ async function setup(t: TestContext, second = false) {
       paseo,
     );
   };
-  const first = async () => (await router.first("ws", paseo))?.route ?? null;
-  return { s, prefs, report, router, changes, sent, notes, state, first, fail };
+  const first = async (picked: Provider) => (await router.first("ws", paseo, picked))?.route ?? null;
+  return { f, s, prefs, report, router, changes, sent, notes, state, first, fail };
 }
 
+test("a new chat stays on the picked provider and never waits for a usage report", async (t) => {
+  const { f, s, state, first } = await setup(t);
+  await codexLogin(f.home);
+  for (const order of [
+    ["one", codexPlan, codexKey, claudeKey],
+    [codexPlan, "one", codexKey, claudeKey],
+  ]) {
+    await s.reorder(order);
+    assert.equal(await first("claude"), "claude");
+    assert.equal(await first("codex"), "codex");
+  }
+  assert.equal(state.reads, 0);
+});
 test("new chats, workspace restrictions, key opt-out, stale readings and paid promotion", async (t) => {
   const { s, prefs, report, first } = await setup(t);
-  assert.equal(await first(), "claude");
-  await s.reorder([codexPlan, "one", codexKey, claudeKey]);
-  assert.equal(await first(), "codex");
+  assert.equal(await first("claude"), "claude");
   await s.reorder([claudeKey, codexPlan, "one", codexKey]);
-  assert.equal(await first(), "claude-key");
+  assert.equal(await first("claude"), "claude-key");
   prefs.apiFallback = false;
-  assert.equal(await first(), "codex");
+  assert.equal(await first("claude"), "claude");
   prefs.apiFallback = true;
   await s.use("one");
   assert.deepEqual((await s.rules.read()).order, ["one", claudeKey, codexPlan, codexKey]);
   await s.rules.update((r) => {
     r.workspaces.ws = ["restricted"];
   });
-  assert.equal(await first(), "claude-key");
+  assert.equal(await first("claude"), "claude-key");
   await s.reorder(["one", codexPlan, codexKey, claudeKey]);
+  assert.equal(await first("claude"), "codex");
   report.fetchedAt = new Date(0).toISOString();
-  assert.equal(await first(), null);
+  assert.equal(await first("claude"), null);
   report.fetchedAt = now();
   report.windows[0].percent = 100;
-  assert.equal(await first(), "codex-key");
+  assert.equal(await first("claude"), "codex-key");
   prefs.crossProvider = false;
-  assert.equal(await first(), null);
+  assert.equal(await first("claude"), null);
 });
 test("interleaved order continues Claude to Codex to another Claude profile", async (t) => {
   const { s, changes, fail, sent } = await setup(t, true);

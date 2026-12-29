@@ -12,7 +12,8 @@ can be billed first. In the auto-switch settings, enable resume and **Use accoun
 order across providers**. Turn on **Include paid keys in account order** to allow
 separately metered usage. Both choices are off on a fresh installation.
 
-New interactive chats can follow this list or use a manual selection. In a chat,
+New interactive chats can follow this list or use a manual selection. They stay on
+the provider you pick while it may have room. In a chat,
 use the account button above the message box. Changing credentials reopens that
 session. A provider change shares recent history with the new provider, which
 can read previous messages and tool results, and sends a continuation. A chat

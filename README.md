@@ -260,12 +260,16 @@ In Accounts, tap the auto-switch summary. Enable automatic switching, resume and
 **Use account order across providers** to follow the mixed list. Enable **Include paid keys in
 account order** to allow metered charges. Both additional switches start off on a new install.
 
-New interactive drafts have a **Use account order** choice. Manual choices override it for
-that draft. Existing chats keep their current provider and billing until you switch or a limit
+New interactive drafts have a **Use account order** choice. The provider you pick for a
+draft stays while one of its accounts may have room; the order chooses among those accounts,
+and moves the draft to the other provider only when there is none. Manual choices override
+it for that draft. A chat that never asks for permission stays that way on the other
+provider. Existing chats keep their current provider and billing until you switch or a limit
 is reached. On a confirmed limit, the plugin tries eligible accounts from the top, skipping
-blocked logins. A higher key can be billed before a plan. The plugin avoids promoting a lower
-key past a subscription with unknown usage. Claude workspace restrictions apply to Claude
-subscriptions. Provider handoffs share history, so only enable them for work that can be shared.
+blocked logins. A higher key can be billed before a plan. The plugin avoids promoting a
+lower key past a subscription with unknown usage. Claude workspace restrictions apply to
+Claude subscriptions. Provider handoffs share history, so only enable them for work that can
+be shared.
 
 A handoff sends one continuation. A second limit on a new destination can advance again.
 A chat waiting for capacity is checked every minute and after a new login or key. To stop a

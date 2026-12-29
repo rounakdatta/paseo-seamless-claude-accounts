@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { earlierChat } from "../server/history.ts";
 import { Failover, codexLimited } from "../server/failover.ts";
+import { codexCapacity } from "../server/routing.ts";
 import { preferences, type Change } from "../shared/contracts.ts";
 import { billingKey } from "../shared/routes.ts";
 import { addProfile, fixture, service, setLive } from "./helpers.ts";
@@ -72,6 +73,16 @@ test("Codex only falls back on a provider limit, never on ordinary text, network
       error: { message: "You’ve hit your usage limit. Visit settings to purchase more credits or try again later." },
     }),
   );
+});
+
+test("a used-up spend cap does not fill a Codex plan that still has room", () => {
+  const window = (id: string, percent: number) => ({ id, label: id, percent, resetsAt: null, summary: true });
+  const capacity = (...windows: ReturnType<typeof window>[]) =>
+    codexCapacity({ fetchedAt: new Date().toISOString(), plan: "team", balances: [], windows });
+  const cap = window("individual_limit", 100);
+  assert.equal(capacity(window("five_hour", 0), window("weekly", 0), cap), "available");
+  assert.equal(capacity(window("five_hour", 100), window("weekly", 0), cap), "full");
+  assert.equal(capacity(cap), "unknown");
 });
 
 for (const from of ["claude", "codex"] as const) {

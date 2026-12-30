@@ -126,7 +126,7 @@ export default function contribute(server: PluginServerContext) {
     if (!projectOf.has(workspaceId)) unknownSince.set(workspaceId, Date.now());
     return projectOf.get(workspaceId) ?? null;
   };
-  const readReport = shared(readCodex);
+  const readReport = shared((force) => readCodex(paths, force));
   const failover = new Failover(service, readPreferences, resolveProject, switcher, readReport);
 
   // Chats whose session opened without a workspace link cannot follow a switch. Reopening an idle

@@ -7,6 +7,8 @@ import type { UsageReportEntry } from "@getpaseo/protocol/messages";
 import type { CodexUsage } from "../shared/contracts.ts";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { Provider } from "../shared/routes.ts";
+import { subscription } from "./profiles.ts";
+import type { StorePaths } from "./store.ts";
 
 // Only depend on the host protocol in a shipped plugin. The contract test
 // checks these operations against the installed SDK during development.
@@ -135,19 +137,35 @@ export function codexReading(reports: UsageReportEntry[]): CodexUsage | null {
   };
 }
 
-export async function readCodex(force: boolean) {
-  return withHost(async (client) => {
-    let { reports } = await client.listUsageReports();
-    const ids = reports.filter((r) => r.sourceId === "codex").map((r) => r.id);
-    if (force && ids.length) ({ reports } = await client.listUsageReports({ reportIds: ids, forceRefresh: true }));
-    return codexReading(reports);
-  });
+// Paseo names a report after its account. The full list waits for every provider, and Paseo starts
+// some of their programs to look for logins, which can take 20 seconds. So ask for it only while
+// Paseo does not know this login yet.
+export async function codexReports(
+  client: Pick<HostClient, "listUsageReports">,
+  account: string | undefined,
+  forceRefresh: boolean,
+) {
+  const ask = async (reportIds: string[]) => (await client.listUsageReports({ reportIds, forceRefresh })).reports;
+  const own = await ask(["codex:" + account]);
+  if (own.length) return own;
+  const { reports } = await client.listUsageReports();
+  const ids = reports.filter((r) => r.sourceId === "codex").map((r) => r.id);
+  return forceRefresh && ids.length ? ask(ids) : reports;
+}
+
+export type CodexReader = (force: boolean) => Promise<CodexUsage | null>;
+export async function readCodex(paths: StorePaths, force: boolean) {
+  const account = await subscription(paths.codex).then(
+    (raw) => JSON.parse(raw).tokens.account_id,
+    () => undefined,
+  );
+  return withHost(async (client) => codexReading(await codexReports(client, account, force)));
 }
 
 // Chats tend to stop together, and a report can take half a minute. Whoever asks while one is on
 // its way gets that one.
-export function shared(read: typeof readCodex): typeof readCodex {
-  let reading: ReturnType<typeof readCodex> | undefined;
+export function shared(read: CodexReader): CodexReader {
+  let reading: ReturnType<CodexReader> | undefined;
   return (force) => {
     reading ??= read(force).finally(() => {
       reading = undefined;

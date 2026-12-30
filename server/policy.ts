@@ -2,6 +2,8 @@ export interface Candidate {
   id: string;
   ready: boolean;
   available: boolean;
+  // Its allowance is used up, and its credits are not.
+  credits?: boolean;
 }
 
 export interface Rules {
@@ -65,7 +67,11 @@ export function resolve(
   const pool = permitted.length > 0 ? permitted.filter((id) => byId.get(id)?.ready) : ready;
   const usable = (id: string | null): id is string => id !== null && pool.includes(id);
   if (sticky && usable(current) && byId.get(current)?.available) return current;
-  return pool.find((id) => byId.get(id)?.available) ?? (usable(current) ? current : (pool[0] ?? null));
+  const free = pool.find((id) => byId.get(id)?.available);
+  if (free !== undefined) return free;
+  // No allowance is left, so credits carry on: those of the account in use, then by priority.
+  if (usable(current) && byId.get(current)?.credits) return current;
+  return pool.find((id) => byId.get(id)?.credits) ?? (usable(current) ? current : (pool[0] ?? null));
 }
 
 // `sticky` can be decided per scope (null for the chats outside workspaces).

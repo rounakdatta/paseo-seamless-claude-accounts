@@ -2,7 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { CodexUsage } from "../shared/contracts.ts";
 import { accountRoute, codexPlan, keyId, priority, metered } from "../shared/priority.ts";
 import type { Provider } from "../shared/routes.ts";
-import { peak, planWindows } from "../shared/usage.ts";
+import { peak, planWindows, room } from "../shared/usage.ts";
 import { codexConnected } from "./profiles.ts";
 import type { ProfileUsage } from "./codex-usage.ts";
 import { hasKey } from "./keys.ts";
@@ -58,9 +58,8 @@ export async function candidates(
   const plans: string[] = [];
   const unknown = new Set<string>();
   for (const account of eligible) {
-    const reading = peak(account.usage);
-    const known = account.usage && fresh(account.usage.fetchedAt) && reading !== null;
-    if (known && reading >= 100) continue;
+    const known = account.usage && fresh(account.usage.fetchedAt) && peak(account.usage) !== null;
+    if (known && room(account.usage) === "none") continue;
     if (current === account.id && (known || account.id === localClaude)) {
       plans.push(account.id);
     } else unknown.add(account.id);

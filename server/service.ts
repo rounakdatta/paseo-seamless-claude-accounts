@@ -3,7 +3,7 @@ import type { Account, ErrorCode, HistoryEntry, SwitchReason } from "../shared/c
 import { priority } from "../shared/priority.ts";
 import { slug } from "../shared/names.ts";
 import { routeOf } from "../shared/routes.ts";
-import { peak, settle } from "../shared/usage.ts";
+import { peak, room, settle } from "../shared/usage.ts";
 import { LoginError, LoginFlow } from "./login.ts";
 import {
   allowEverywhere,
@@ -95,7 +95,8 @@ export class AccountService {
   readonly login: LoginFlow;
   readonly rules: RulesStore;
   #history: HistoryEntry[] = [];
-  #exhausted = new Map<string, number>();
+  // `empty`: the reading at that moment agreed that nothing was left.
+  #exhausted = new Map<string, { until: number; at: number; empty: boolean }>();
   #fresh = new Set<string>();
   #logins = new Map<string, string>();
   #queue: Promise<unknown> = Promise.resolve();
@@ -194,7 +195,13 @@ export class AccountService {
         const key = keyOf(profile);
         const reading = login === null ? null : await this.usage.read(key, login, { now, force: options.refresh });
         const usage = settle(reading, now);
-        const until = this.#exhausted.get(key) ?? null;
+        const mark = this.#exhausted.get(key);
+        // Its cap was raised since, so it can go on before its reset. When the reading had shown
+        // credits all along, they were not what stopped it, and it stays out.
+        if (mark?.empty && usage !== null && Date.parse(usage.fetchedAt) > mark.at && room(usage) === "credits") {
+          this.#exhausted.delete(key);
+        }
+        const until = this.#exhausted.get(key)?.until ?? null;
         const active = profile.id === placement.default;
         const scopes = usedBy.get(profile.id) ?? [];
         const allowed = projectsOf(rules, profile.id, this.#projects);
@@ -233,8 +240,10 @@ export class AccountService {
       available:
         account.exhaustedUntil === null &&
         (below === undefined
-          ? (peak(account.usage) ?? 0) < 100
+          ? room(account.usage) === "plan"
           : account.usage !== null && peak(account.usage) !== null && crossed(account.usage, below) === null),
+      // A switch ahead of a limit is there to save an allowance, never to start on credits.
+      credits: below === undefined && account.exhaustedUntil === null && room(account.usage) === "credits",
     }));
   }
 
@@ -461,9 +470,11 @@ export class AccountService {
       const { accounts, placement } = await this.#listNow({ refresh });
       const rules = await this.rules.read();
       const current = placement.scopes[workspace];
-      const eligible = this.#candidates(accounts).filter(
-        (a) => a.ready && a.available && !excluded.has(a.id) && allows(rules, a.id, workspace),
+      const fit = this.#candidates(accounts).filter(
+        (a) => a.ready && !excluded.has(a.id) && allows(rules, a.id, workspace),
       );
+      const free = fit.filter((a) => a.available);
+      const eligible = free.length > 0 ? free : fit.filter((a) => a.credits);
       if (current && eligible.some((a) => a.id === current)) return { accounts, current, rules };
       if (!eligible.length || !placement.default) return { accounts, current: null, rules };
       const next = await this.#applyNow("priority", { include: workspace, sticky: true, excluded });
@@ -544,11 +555,15 @@ export class AccountService {
     const profile = (await this.store.profiles()).find((candidate) => candidate.id === id);
     if (profile === undefined) return;
     const key = keyOf(profile);
-    const until =
-      profile.login === null ? null : fullUntil(await this.usage.read(key, profile.login, { now, force: true }));
+    const usage = profile.login === null ? null : await this.usage.read(key, profile.login, { now, force: true });
+    const until = fullUntil(usage);
     // A reading from an earlier window can name a reset already past; then the reset is unknown.
     const reset = until === null ? Number.NaN : Date.parse(until);
-    this.#exhausted.set(key, reset > now ? reset : now + DEFAULT_EXHAUSTION_MS);
+    this.#exhausted.set(key, {
+      until: reset > now ? reset : now + DEFAULT_EXHAUSTION_MS,
+      at: now,
+      empty: room(usage) === "none",
+    });
   }
 
   /**

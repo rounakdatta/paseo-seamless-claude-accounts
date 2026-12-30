@@ -96,7 +96,14 @@ export async function readJson(path: string): Promise<Record<string, any>> {
   return JSON.parse(await readFile(path, "utf8")) as Record<string, any>;
 }
 
-export function usageFetch(byToken: Record<string, { five: number; week: number; status?: number }>) {
+export type FakeUsage = {
+  five: number;
+  week: number;
+  status?: number;
+  credits?: { used: number; cap: number; stopped?: boolean };
+};
+
+export function usageFetch(byToken: Record<string, FakeUsage>) {
   const calls: string[] = [];
   const fake = (async (_url: string | URL | Request, init?: RequestInit) => {
     const token = String((init?.headers as Record<string, string>).Authorization).replace("Bearer ", "");
@@ -106,6 +113,16 @@ export function usageFetch(byToken: Record<string, { five: number; week: number;
     const body = {
       five_hour: { utilization: entry.five, resets_at: "2030-01-01T05:00:00Z" },
       seven_day: { utilization: entry.week, resets_at: "2030-01-07T00:00:00Z" },
+      ...(entry.credits && {
+        extra_usage: {
+          is_enabled: true,
+          used_credits: entry.credits.used,
+          monthly_limit: entry.credits.cap,
+          currency: "USD",
+          decimal_places: 2,
+          spend_limit_reached: entry.credits.stopped === true,
+        },
+      }),
     };
     return new Response(JSON.stringify(body), { status: entry.status ?? 200 });
   }) as typeof fetch;

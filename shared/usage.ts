@@ -7,6 +7,7 @@ interface Reading {
   fiveHour: Window | null;
   week: Window | null;
   models?: (Window & { model: string })[];
+  extra?: { enabled: boolean | null; stopped: boolean; percent: number | null };
 }
 
 // Model windows are left out: a full one only stops chats on that model, and the chat that runs
@@ -15,6 +16,17 @@ export function peak(usage: Reading | null): number | null {
   if (usage === null) return null;
   const values = [usage.fiveHour?.percent, usage.week?.percent].filter((value): value is number => value !== undefined);
   return values.length === 0 ? null : Math.max(...values);
+}
+
+/**
+ * What an account's next message would run on. Once a window is used up, Claude bills the account's
+ * credits and chats go on, up to its monthly cap. A missing reading counts as the plan: trying an
+ * account beats stopping.
+ */
+export function room(usage: Reading | null): "plan" | "credits" | "none" {
+  if ((peak(usage) ?? 0) < 100) return "plan";
+  const extra = usage?.extra;
+  return extra?.enabled === true && !extra.stopped && (extra.percent ?? 0) < 100 ? "credits" : "none";
 }
 
 // A used-up spend cap only stops credits bought on top of a Codex plan. The plan's own windows

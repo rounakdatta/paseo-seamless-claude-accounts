@@ -8,6 +8,7 @@ import { WaitingTurns, type Stopped } from "./waiting.ts";
 import { readCodex, withPaseo, type CodexReader } from "./host.ts";
 import type { ChatSwitcher } from "./switch.ts";
 import { routeOf, providerOf, type Provider, type Route } from "../shared/routes.ts";
+import { room } from "../shared/usage.ts";
 import type { AccountService } from "./service.ts";
 
 // "You've hit your session limit · resets 11:30pm". Anchored and short so replies that merely
@@ -243,6 +244,13 @@ export class Failover {
     { localClaude, picked }: { localClaude?: string | null; picked?: Provider } = {},
   ) {
     for (const [id, until] of this.#blocked) if (Date.now() >= until) this.#blocked.delete(id);
+    // A raised cap brings an account back before its reset.
+    if (this.#blocked.size > 0) {
+      const { accounts } = await this.#service.list();
+      for (const { id, exhaustedUntil, usage } of accounts) {
+        if (exhaustedUntil === null && room(usage) === "credits") this.#blocked.delete(id);
+      }
+    }
     return candidates(this.#service, this.#codex, workspace, {
       profiles: this.profiles,
       excluded: new Set(this.#blocked.keys()),

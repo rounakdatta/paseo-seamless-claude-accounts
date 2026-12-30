@@ -22,7 +22,7 @@ import { AccountCard } from "./account-card";
 import { useNow } from "./clock";
 import { LoginDialog, RemoveDialog, RenameDialog, WhereDialog } from "./dialogs";
 import { useStrings, type Strings } from "./i18n";
-import { peak, planWindows } from "../shared/usage";
+import { planWindows, room } from "../shared/usage";
 import { useStyles, type Styles } from "./styles";
 
 export const ACCOUNTS_QUERY = ["seamless-claude-accounts", "list"] as const;
@@ -218,8 +218,7 @@ export function AccountsScreen({
     ...named.map((p) => p.id),
   ]);
   const blocked = new Set(backend.data?.blocked ?? []);
-  for (const account of accounts)
-    if (account.exhaustedUntil || (peak(account.usage) ?? 0) >= 100) blocked.add(account.id);
+  for (const account of accounts) if (account.exhaustedUntil || room(account.usage) === "none") blocked.add(account.id);
   for (const plan of [...named, { id: "@codex", usage: backend.data?.codex }])
     if (planWindows(plan.usage?.windows ?? []).some((w) => w.percent >= 100)) blocked.add(plan.id);
   const plans = order.filter((id) => !metered(id));

@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows
 - Continue after consecutive limits and recover waiting turns after a plugin reload.
 - Always show usage details, including countdowns and local reset times on Claude and Codex cards.
 - Read Codex usage and move chats on Paseo 0.22, which replaced the local credential file with a private socket.
+- Go on with a Claude account's extra credits once no account has allowance left, and bring an account back as soon as its cap is raised. An account with a full week used to be written off whatever credits it had.
 - Keep using a Codex plan that has room when only its monthly spend cap is used up.
 - Keep a new chat on the provider picked for it while that provider may have room. The account order used to override it.
 - Keep Bypass or Full Access when a chat moves between Claude and Codex, instead of going back to asking.

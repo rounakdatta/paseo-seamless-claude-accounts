@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { AccountService } from "../server/service.ts";
 import { UsageReader } from "../server/usage.ts";
-import { addProfile, fixture, service, setLive, type Fixture } from "./helpers.ts";
+import { addProfile, fixture, service, setLive, type FakeUsage, type Fixture } from "./helpers.ts";
 
 describe("AccountService.list", () => {
   let f: Fixture;
@@ -101,6 +101,63 @@ describe("AccountService.failover", () => {
     await s.rules.update((rules) => void (rules.order = ["m", "full", "a", "b"]));
     const { from, to, nextReset } = await s.failover(null, false);
     assert.deepEqual({ from, to, nextReset }, { from: "m", to: "a", nextReset: null });
+  });
+
+  it("goes on with credits once no account has allowance left", async () => {
+    await addProfile(f.home, "a", { email: "a@x.io" });
+    await addProfile(f.home, "b", { email: "b@x.io" });
+    await setLive(f.home, { email: "m@x.io" });
+    const usage: Record<string, FakeUsage> = {
+      "at-m@x.io": { five: 0, week: 100, credits: { used: 30033, cap: 30000 } },
+      "at-a@x.io": { five: 0, week: 100, credits: { used: 31411, cap: 50000 } },
+      "at-b@x.io": { five: 0, week: 40 },
+    };
+    const { service: s } = service(f, usage);
+    await s.rules.update((rules) => void (rules.order = ["m", "a", "b"]));
+    assert.equal((await s.failover(null, false)).to, "b", "allowance comes before credits, whatever the order");
+    usage["at-b@x.io"] = { five: 0, week: 100 };
+    s.usage.invalidate("uuid-b@x.io/org");
+    const { from, to, nextReset } = await s.failover(null, false);
+    assert.deepEqual({ from, to, nextReset }, { from: "b", to: "a", nextReset: null });
+    await s.rebalance({ below: { session: 90, week: 95 }, returnToPriority: true });
+    assert.equal((await s.list()).accounts.find((account) => account.active)?.id, "a", "and it stays there");
+    const lane = await s.routingLane("wks", false, new Set());
+    assert.equal(lane.current, "a", "new chats start there too");
+  });
+
+  it("never leaves an allowance early for another account's credits", async () => {
+    await addProfile(f.home, "a", { email: "a@x.io" });
+    await setLive(f.home, { email: "m@x.io" });
+    const { service: s } = service(f, {
+      "at-m@x.io": { five: 0, week: 97 },
+      "at-a@x.io": { five: 0, week: 100, credits: { used: 1, cap: 50000 } },
+    });
+    await s.rebalance({ below: { session: 90, week: 95 }, returnToPriority: true });
+    assert.equal((await s.list()).accounts.find((account) => account.active)?.id, "m");
+  });
+
+  it("brings an account back when its cap is raised, before its reset", async () => {
+    await addProfile(f.home, "a", { email: "a@x.io" });
+    await setLive(f.home, { email: "m@x.io" });
+    const usage: Record<string, FakeUsage> = {
+      "at-m@x.io": { five: 0, week: 100, credits: { used: 30000, cap: 30000 } },
+      "at-a@x.io": { five: 0, week: 100 },
+    };
+    const { service: s } = service(f, usage);
+    assert.equal((await s.failover(null, false)).to, null);
+    const state = async () => (await s.list({ refresh: true })).accounts.find((account) => account.id === "m");
+    assert.notEqual((await state())?.exhaustedUntil, null);
+    usage["at-m@x.io"] = { five: 0, week: 100, credits: { used: 30000, cap: 50000 } };
+    assert.equal((await state())?.exhaustedUntil, null);
+    assert.equal((await s.routingLane("wks", false, new Set())).current, "m");
+  });
+
+  it("keeps an account out that is refused although its credits look unused", async () => {
+    await setLive(f.home, { email: "m@x.io" });
+    const { service: s } = service(f, { "at-m@x.io": { five: 0, week: 100, credits: { used: 1, cap: 50000 } } });
+    await s.failover(null, false);
+    const { accounts } = await s.list({ refresh: true });
+    assert.equal(accounts[0]?.exhaustedUntil, "2030-01-07T00:00:00.000Z");
   });
 
   it("changes nothing when a switch made a moment ago already answers the chat", async () => {

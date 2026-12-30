@@ -67,6 +67,11 @@ test("Codex only falls back on a provider limit, never on ordinary text, network
   assert.ok(!codexLimited({ kind: "failed", error: { message: "Rate limited. Try again." } }));
   assert.ok(codexLimited({ kind: "failed", error: { message: "You've hit your usage limit. Upgrade to continue." } }));
   assert.ok(codexLimited({ kind: "failed", error: { message: "limit", code: "usage_limit_reached" } }));
+  const cap =
+    "You hit your spend cap set by the owner of your workspace. Ask an owner to increase your spend cap to continue.";
+  assert.ok(codexLimited({ kind: "failed", error: { message: cap } }));
+  assert.ok(codexLimited({ kind: "failed", error: { message: "New wording.", code: "usageLimitExceeded" } }));
+  assert.ok(!codexLimited({ kind: "failed", error: { message: "Too busy.", code: "serverOverloaded" } }));
   assert.ok(
     codexLimited({
       kind: "failed",

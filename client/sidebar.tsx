@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Text } from "react-native";
 import { listAccounts, preferences } from "../shared/contracts";
 import { useStrings } from "./i18n";
+import { useBackends } from "./route-picker";
 import { ACCOUNTS_QUERY, POLL_MS, SCREEN_ID } from "./screen";
 import { meterColor } from "./styles";
 
@@ -23,6 +24,8 @@ export function AccountsItem({ currentScreen, openScreen, theme }: PluginSidebar
     queryFn: () => list({ refresh: false }),
     refetchInterval: POLL_MS,
   });
+  // The screen shows both at once only if both are here before it opens.
+  useBackends();
   const mode = useSettings(preferences);
   const mixed =
     mode.status === "ready" && mode.values.autoSwitch && mode.values.autoContinue && mode.values.crossProvider;

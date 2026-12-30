@@ -101,7 +101,12 @@ async function setup(t: TestContext, second = false, five = 10) {
           if (state.broken) throw new Error("Paseo did not answer.");
           return { agent: agent() };
         },
-        queue: { list: async () => ({ items: [], held: state.held }) },
+        queue: {
+          list: async () => {
+            if (state.archived) throw new Error("Agent is archived: chat");
+            return { items: [], held: state.held };
+          },
+        },
         backgroundWork: { list: async () => state.jobs },
         send: async (message: string) => {
           sent.push(message);
@@ -401,6 +406,11 @@ for (const interrupt of ["none", "message", "queue", "archived", "manual", "off"
     if (interrupt === "manual") await router.cancel("chat");
     if (interrupt === "off") prefs.autoContinue = false;
     await Promise.all([router.retry(), router.retry()]);
+    assert.equal(changes.length, interrupt === "none" ? 1 : 0);
+    // It is forgotten for good, not only put off.
+    Object.assign(state, { archived: false, held: false });
+    prefs.autoContinue = true;
+    await router.retry();
     assert.equal(changes.length, interrupt === "none" ? 1 : 0);
   });
 }

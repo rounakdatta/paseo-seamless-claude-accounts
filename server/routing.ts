@@ -8,7 +8,7 @@ import type { ProfileUsage } from "./codex-usage.ts";
 import { hasKey } from "./keys.ts";
 import { allows } from "./policy.ts";
 import type { AccountService } from "./service.ts";
-import type { readCodex } from "./host.ts";
+import type { CodexReader } from "./host.ts";
 
 const fresh = (time: string) => Date.parse(time) > Date.now() - 5 * 60_000;
 // Paseo gives the hook that places a new chat 30 seconds, and can need longer to read usage.
@@ -27,7 +27,7 @@ export function codexCapacity(report: CodexUsage | null) {
 // moves. Only its actual destination can receive a continuation.
 export async function candidates(
   service: AccountService,
-  read: typeof readCodex,
+  read: CodexReader,
   workspace: string,
   options: {
     profiles: ProfileUsage;

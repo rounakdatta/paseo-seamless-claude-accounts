@@ -5,7 +5,7 @@ import { ProfileUsage } from "./codex-usage.ts";
 import { accountRoute, accountOf, profileName, metered } from "../shared/priority.ts";
 import { busy, sessionJobs, withStoppedJobs } from "./switch.ts";
 import { WaitingTurns, type Stopped } from "./waiting.ts";
-import { readCodex, withPaseo } from "./host.ts";
+import { readCodex, withPaseo, type CodexReader } from "./host.ts";
 import type { ChatSwitcher } from "./switch.ts";
 import { routeOf, providerOf, type Provider, type Route } from "../shared/routes.ts";
 import type { AccountService } from "./service.ts";
@@ -57,9 +57,12 @@ export function hitLimit(outcome: Outcome, items: readonly Item[]): boolean {
 export function codexLimited(outcome: Outcome) {
   if (outcome.kind !== "failed") return false;
   return (
-    outcome.error.code === "usage_limit_reached" ||
+    // Codex gives the second code for every limit of a plan, however it words the notice.
+    ["usage_limit_reached", "usageLimitExceeded"].includes(outcome.error.code ?? "") ||
     /^exceeded retry limit, last status: 429 Too Many Requests\b/i.test(outcome.error.message.trim()) ||
-    /^(?:you(?:['’]ve| have) hit your usage limit[. ·]|usage limit reached\b)/i.test(outcome.error.message.trim())
+    /^(?:you(?:['’]ve| have)? hit your (?:usage limit|spend cap)[. ·]|usage limit reached\b)/i.test(
+      outcome.error.message.trim(),
+    )
   );
 }
 
@@ -117,7 +120,7 @@ export function keyLimited(outcome: Outcome, items: Item[]) {
 export class Failover {
   readonly #switcher?: Pick<ChatSwitcher, "change">;
   readonly profiles: ProfileUsage;
-  readonly #codex: typeof readCodex;
+  readonly #codex: CodexReader;
   readonly #service: AccountService;
   readonly #preferences: () => Promise<Preferences>;
   readonly #projectOf: (workspaceId: string | null, paseo: PaseoApi) => Promise<string | null>;
@@ -131,7 +134,7 @@ export class Failover {
     preferences: () => Promise<Preferences>,
     projectOf: (workspaceId: string | null, paseo: PaseoApi) => Promise<string | null>,
     switcher?: Pick<ChatSwitcher, "change">,
-    codex = readCodex,
+    codex: CodexReader = (force) => readCodex(service.store.paths, force),
     profiles = new ProfileUsage(service.store.paths),
   ) {
     this.profiles = profiles;
@@ -293,13 +296,14 @@ export class Failover {
     // then the row to watch is an earlier one, unless another turn has started since.
     job.seen ??= this.#latest.get(job.id) === job.turnId && seen !== "user_message" ? seen : job.turnId;
     const agent = (await ref.refresh())?.agent;
-    const queue = await ref.queue.list();
+    // Paseo refuses to list the queue of an archived chat.
+    const queue = agent && !agent.archivedAt ? await ref.queue.list() : null;
     if (
       seen === job.seen &&
+      agent &&
+      queue &&
       !queue.held &&
       !queue.items.length &&
-      agent &&
-      !agent.archivedAt &&
       agent.workspaceId === job.workspace &&
       routeOf(agent) === route &&
       (route === "claude" || accountOf(agent) === account)

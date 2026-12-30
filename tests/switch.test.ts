@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { profileKey, namedId } from "../shared/priority.ts";
 import { ChatSwitcher, handoffPrompt } from "../server/switch.ts";
 import { billingKey, historyKey, routeOf, providerOf, routes, type Route } from "../shared/routes.ts";
-import { localConnection, localTarget, codexReading, shared, type HostClient } from "../server/host.ts";
+import { localConnection, localTarget, codexReading, codexReports, shared, type HostClient } from "../server/host.ts";
 import type { createLeanHostClient } from "@getpaseo/client/node/lean";
 
 // Compile-time check only. The host provides this client at runtime.
@@ -292,6 +292,44 @@ describe("per-chat billing", () => {
     assert.ok(!JSON.stringify(result).includes("private"));
     assert.throws(() => codexReading([report, report]));
     assert.throws(() => codexReading([]));
+  });
+  it("waits for every provider's usage only until Paseo knows this login", async () => {
+    const asked: unknown[] = [];
+    // Another program can be signed in to Codex with an account of its own.
+    const entry = (id: string) =>
+      ({ id, sourceId: "codex", fetchedAt: id, report: { status: "available", windows: [] } }) as never;
+    let known: string[] = [];
+    const client: Pick<HostClient, "listUsageReports"> = {
+      listUsageReports: async (options) => {
+        asked.push(options);
+        if (!options) known = ["codex:me", "codex:other"];
+        return { reports: known.filter((id) => !options || options.reportIds.includes(id)).map(entry) };
+      },
+    };
+    assert.equal((await codexReports(client, "me", false)).length, 2);
+    assert.equal(asked.length, 2);
+    for (const forceRefresh of [false, true]) {
+      asked.length = 0;
+      assert.equal(codexReading(await codexReports(client, "me", forceRefresh))?.fetchedAt, "codex:me");
+      assert.deepEqual(asked, [{ reportIds: ["codex:me"], forceRefresh }]);
+    }
+  });
+  it("finds the only Codex report when the login does not name its account", async () => {
+    const asked: unknown[] = [];
+    const entry = {
+      id: "codex:hash",
+      sourceId: "codex",
+      fetchedAt: "now",
+      report: { status: "available", windows: [] },
+    };
+    const client: Pick<HostClient, "listUsageReports"> = {
+      listUsageReports: async (options) => {
+        asked.push(options?.forceRefresh);
+        return { reports: (!options || options.reportIds.includes(entry.id) ? [entry] : []) as never };
+      },
+    };
+    assert.equal(codexReading(await codexReports(client, undefined, true))?.fetchedAt, "now");
+    assert.deepEqual(asked, [true, undefined, true]);
   });
   it("answers everyone who asks for usage meanwhile with one report", async () => {
     let reads = 0;

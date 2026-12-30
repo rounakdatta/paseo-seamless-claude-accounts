@@ -245,6 +245,33 @@ test("automatic paid fallback follows both keys once and waits when all four are
     ["codex", "codex-key", "claude-key", "codex-key"],
   );
 });
+test("with every plan full, a chat at the Codex cap waits and goes on by itself after the reset", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { f, prefs, report, router, state, agent, paseo, changes, sent, notes } = await setup(t, false, 100);
+  await codexLogin(f.home);
+  prefs.apiFallback = false;
+  report.windows[0].percent = 100;
+  state.route = "codex";
+  const error = {
+    code: "usageLimitExceeded",
+    message:
+      "You hit your spend cap set by the owner of your workspace. Ask an owner to increase your spend cap to continue.",
+  };
+  await router.onTurnEnded({ agent: agent(), turnId: "t1", outcome: { kind: "failed", error } }, paseo);
+  assert.equal(notes.at(-1)?.waiting, true);
+  const later = async (percent: number) => {
+    t.mock.timers.tick(4 * 60_000);
+    Object.assign(report, { fetchedAt: now() });
+    report.windows[0].percent = percent;
+    await router.retry();
+  };
+  await later(100);
+  assert.deepEqual([changes, sent], [[], []]);
+  await later(0);
+  assert.deepEqual([changes, sent], [[], ["continue"]]);
+  await later(0);
+  assert.equal(sent.length, 1);
+});
 const job = (id: string, minutes: number) => ({
   id,
   description: "Build the site",
